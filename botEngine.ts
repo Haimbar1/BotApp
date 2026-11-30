@@ -1404,7 +1404,11 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     if (!answer.reply && !comment) answer.reply = "סליחה, לא הצלחתי לענות כרגע. אפשר לנסות שוב, או להשאיר מספר ונחזור אליך.";
   }
   // the ad's opening message → the same three buttons every time (Haim, 2026-11-30), set by the code
-  if (adFirstReply && answer.reply && !timing.error) answer.options = AD_OPTIONS;
+  if (adFirstReply && answer.reply && !timing.error) {
+    answer.options = AD_OPTIONS;
+    // the customer may also write freely or send a voice note (Haim, 2026-11-30) — a fixed last line, not the model's
+    if (!/קולית|הקלט/.test(answer.reply)) answer.reply = `${answer.reply.trim()}\n\n✍️ אפשר גם לכתוב לי חופשי, או לשלוח הודעה קולית 🎤`;
+  }
   // a late answer opens with a fixed apology line, set here and not by the model (Haim, 2026-11-15)
   if (input.late && answer.reply && !timing.error) answer.reply = `${LATE_APOLOGY}\n\n${answer.reply}`;
   if (st.pending) {
