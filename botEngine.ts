@@ -384,13 +384,18 @@ export function replyContext(input: TurnInput, customer: any, lastChatAt: string
   const lines: string[] = [];
   const ad = input.waContext?.ad;
   // Any referral = a click-to-WhatsApp ad (Meta campaign, Haim 2026-11-30), even with no headline / body.
-  if (ad) {
-    const what = [ad.headline ? `«${ad.headline}»` : "", ad.body ? `— ${ad.body}` : ""].filter(Boolean).join(" ");
+  // The agreed opening text alone counts too (typed by hand, or a referral that didn't come through).
+  if (ad || isAdOpener(String(input.text || ""))) {
+    const what = [ad?.headline ? `«${ad.headline}»` : "", ad?.body ? `— ${ad.body}` : ""].filter(Boolean).join(" ");
+    const link = String(input.brain.booking?.link || "").trim();
     lines.push(
       `הלקוח הגיע עכשיו מפרסום ממומן (מודעת מטא — פייסבוק / אינסטגרם) שלחץ בה "שלח הודעה בוואטסאפ"${what ? `: ${what}` : ""}. ` +
-        `זה כנראה ליד חדש שעוד לא מכיר אותנו: קבל אותו בחום, אל תשאל על מה הוא פונה (הוא פנה בגלל המודעה), ` +
-        `ואם ההודעה שלו היא הנוסח האוטומטי של המודעה ("יש פרטים נוספים?" / "איך קובעים תור?" וכדומה) — ענה בקצרה על מה שהמודעה מציעה לפי המידע שלך, ` +
-        `ואז הצע לקבוע תור עכשיו (שעות פנויות מהיומן, בלי להמתין שיבקש). אל תציין שאתה יודע שהוא הגיע מפרסום אלא אם שאל.`
+        `זה כנראה ליד חדש שעוד לא מכיר אותנו. אל תשאל על מה הוא פונה ואל תציין שאתה יודע שהגיע מפרסום. ` +
+        `אם ההודעה שלו היא הנוסח האוטומטי של המודעה ("פרטים נוספים" / "איך קובעים תור?") — התשובה הראשונה קצרה ופשוטה, עד 3 שורות, כך: ` +
+        `ברכה חמה + שם פרטי אם ידוע ואימוג'י; משפט אחד שמסביר מה מקבלים (בלי רשימת מוצרים, בלי מחירים, בלי קישור לאתר); ` +
+        `${link ? `ואז "לקביעת תור בלחיצה: ${link}" בשורה משלו.` : `ואז שאלה קצרה אם לקבוע תור.`} ` +
+        `הכפתורים מוגדרים אוטומטית (📅 קביעת תור / 👓 מולטיפוקל / 📍 איפה אתם?) — אל תכתוב אותם בטקסט. ` +
+        `כשהלקוח לוחץ עליהם: "קביעת תור" — ${link ? "תן את הקישור ואפשר גם להציע שעות פנויות" : "הצע שעות פנויות מהיומן"}; "מולטיפוקל" — 2-3 שורות קצרות עם המחיר, ואז הצעה לקבוע תור; "איפה אתם?" — הכתובת והחניה בשורה-שתיים, ואז הצעה לקבוע תור.`
     );
   }
   const campaigns = (customer?.campaigns || []).filter((k: any) => k?.sentAt).sort((a: any, b: any) => String(b.sentAt).localeCompare(String(a.sentAt)));
@@ -881,6 +886,7 @@ async function readCustomer(deps: TurnDeps, phone: string): Promise<any> {
 }
 
 // The ad's agreed opening message (Haim, 2026-11-30): "היי, ראיתי את המודעה. אפשר פרטים נוספים"
+export const AD_OPTIONS = ["📅 קביעת תור", "👓 מולטיפוקל", "📍 איפה אתם?"];
 export const isAdOpener = (text: string) => /ראיתי את המודעה/.test(text) && /פרטים נוספים/.test(text);
 
 // Opens a lead in the CRM for someone who came from the Meta ad. create_only: the CRM never moves or
@@ -1331,6 +1337,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   st.lastBotText = String(lastBot?.text || "");
   st.saidYes = SAID_YES.test(userText.replace(/^🎤\s*/, "").trim());
   // the ad's opening message, as the first thing this chat says → a lead right away (if there's none)
+  const adFirstReply = isAdOpener(userText) && !(conv?.messages || []).length && input.channel === "whatsapp";
   if (isAdOpener(userText) && !(conv?.messages || []).length) await openLeadFromAd(st, input, deps, "הגיע עם הודעת הפתיחה של המודעה");
   const today = israelNow().date;
   const firstToday = !(conv?.messages || []).some((m) => m.role === "bot" && israelDateOf(m.at) === today);
@@ -1396,6 +1403,8 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     answer = parseBotAnswer(finalText);
     if (!answer.reply && !comment) answer.reply = "סליחה, לא הצלחתי לענות כרגע. אפשר לנסות שוב, או להשאיר מספר ונחזור אליך.";
   }
+  // the ad's opening message → the same three buttons every time (Haim, 2026-11-30), set by the code
+  if (adFirstReply && answer.reply && !timing.error) answer.options = AD_OPTIONS;
   // a late answer opens with a fixed apology line, set here and not by the model (Haim, 2026-11-15)
   if (input.late && answer.reply && !timing.error) answer.reply = `${LATE_APOLOGY}\n\n${answer.reply}`;
   if (st.pending) {
