@@ -886,7 +886,23 @@ async function readCustomer(deps: TurnDeps, phone: string): Promise<any> {
 }
 
 // The ad's agreed opening message (Haim, 2026-11-30): "היי, ראיתי את המודעה. אפשר פרטים נוספים"
-export const AD_OPTIONS = ["📅 קביעת תור", "👓 מולטיפוקל", "📍 איפה אתם?"];
+export const AD_OPTIONS = ["📅 קביעת תור ביומן", "👓 מולטיפוקל", "📍 איפה אתם?"];
+
+// The ad's first reply is a fixed message (Haim, 2026-11-30): what we sell, each item bold with an emoji,
+// no "free exam" (it's free everywhere), and the note that the customer may write freely / send a voice note.
+export function adWelcomeMessage(firstName: string): string {
+  return [
+    `היי${firstName ? ` ${firstName}` : ""}! 👋 שמחים שפנית אלינו בעקבות המודעה 😊`,
+    "",
+    "מה אנחנו מציעים:",
+    "",
+    "*👁️ בדיקת ראייה ובדיקת לחץ תוך עיני*",
+    "*👓 משקפיים עם עדשות רגילות — 150 ₪*",
+    "*🔍 מולטיפוקל — 800 ₪*",
+    "",
+    "✍️ אפשר גם לכתוב לי חופשי, או לשלוח הודעה קולית 🎤",
+  ].join("\n");
+}
 export const isAdOpener = (text: string) => /ראיתי את המודעה/.test(text) && /פרטים נוספים/.test(text);
 
 // Opens a lead in the CRM for someone who came from the Meta ad. create_only: the CRM never moves or
@@ -1337,7 +1353,11 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   st.lastBotText = String(lastBot?.text || "");
   st.saidYes = SAID_YES.test(userText.replace(/^🎤\s*/, "").trim());
   // the ad's opening message, as the first thing this chat says → a lead right away (if there's none)
-  const adFirstReply = isAdOpener(userText) && !(conv?.messages || []).length && input.channel === "whatsapp";
+  // (the fixed welcome answers the opener whenever it's sent — also again from the same number)
+  const adFirstReply = isAdOpener(userText) && input.channel === "whatsapp";
+  const bookingLink = String(input.brain.booking?.link || "").trim();
+  // the first button goes straight to the calendar (Haim, 2026-11-30)
+  const adBookPress = !!bookingLink && input.channel === "whatsapp" && userText === AD_OPTIONS[0];
   if (isAdOpener(userText) && !(conv?.messages || []).length) await openLeadFromAd(st, input, deps, "הגיע עם הודעת הפתיחה של המודעה");
   const today = israelNow().date;
   const firstToday = !(conv?.messages || []).some((m) => m.role === "bot" && israelDateOf(m.at) === today);
@@ -1345,7 +1365,12 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
 
   let answer = { reply: "", options: [] as string[], images: [] as string[] };
   const comment = input.channel === "fb_comment";
-  if (!deps.ai) {
+  if (adFirstReply) {
+    const first = isPlaceholderName(st.name) ? "" : String(st.name).trim().split(/\s+/)[0];
+    answer = { reply: adWelcomeMessage(first), options: AD_OPTIONS, images: [] };
+  } else if (adBookPress) {
+    answer = { reply: `מעולה! 📅 לקביעת תור ישירות ביומן:\n${bookingLink}`, options: AD_OPTIONS.slice(1), images: [] };
+  } else if (!deps.ai) {
     // a public comment gets no answer rather than "leave your phone" (the staff see it in the inbox)
     answer.reply = comment ? "" : "מצטערים, הבוט לא זמין כרגע. אפשר להשאיר מספר טלפון ונחזור אליך בהקדם.";
   } else {
@@ -1402,12 +1427,6 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     }
     answer = parseBotAnswer(finalText);
     if (!answer.reply && !comment) answer.reply = "סליחה, לא הצלחתי לענות כרגע. אפשר לנסות שוב, או להשאיר מספר ונחזור אליך.";
-  }
-  // the ad's opening message → the same three buttons every time (Haim, 2026-11-30), set by the code
-  if (adFirstReply && answer.reply && !timing.error) {
-    answer.options = AD_OPTIONS;
-    // the customer may also write freely or send a voice note (Haim, 2026-11-30) — a fixed last line, not the model's
-    if (!/קולית|הקלט/.test(answer.reply)) answer.reply = `${answer.reply.trim()}\n\n✍️ אפשר גם לכתוב לי חופשי, או לשלוח הודעה קולית 🎤`;
   }
   // a late answer opens with a fixed apology line, set here and not by the model (Haim, 2026-11-15)
   if (input.late && answer.reply && !timing.error) answer.reply = `${LATE_APOLOGY}\n\n${answer.reply}`;
