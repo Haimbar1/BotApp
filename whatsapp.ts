@@ -21,7 +21,7 @@ export interface IncomingWa {
   mimeType?: string;
   replyTo?: string; // the message the customer quoted ("reply" in WhatsApp), Meta's id
   templateButton?: boolean; // a quick-reply button of a template (a campaign) was pressed
-  ad?: { headline?: string; body?: string; sourceUrl?: string; sourceType?: string }; // came from a click-to-WhatsApp ad
+  ad?: { headline?: string; body?: string; sourceUrl?: string; sourceType?: string; sourceId?: string; ctwaClid?: string }; // came from a click-to-WhatsApp ad
   // the message object inside the payload, so a transcript can be written back into it
   raw: any;
 }
@@ -104,7 +104,7 @@ export function incomingMessages(payload: any): IncomingWa[] {
           mimeType,
           replyTo: m.context?.id ? String(m.context.id) : undefined,
           templateButton: m.type === "button" || undefined,
-          ad: ref ? { headline: ref.headline, body: ref.body, sourceUrl: ref.source_url, sourceType: ref.source_type } : undefined,
+          ad: ref ? { headline: ref.headline, body: ref.body, sourceUrl: ref.source_url, sourceType: ref.source_type, sourceId: ref.source_id, ctwaClid: ref.ctwa_clid } : undefined,
         });
       }
     }

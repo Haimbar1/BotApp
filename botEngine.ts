@@ -45,7 +45,7 @@ export interface TurnInput {
   phone?: string;
   name?: string;
   // WhatsApp only: what the message answers — a quoted message, a campaign's template button, an ad
-  waContext?: { replyTo?: string; templateButton?: boolean; ad?: { headline?: string; body?: string; sourceUrl?: string; sourceType?: string } };
+  waContext?: { replyTo?: string; templateButton?: boolean; ad?: { headline?: string; body?: string; sourceUrl?: string; sourceType?: string; sourceId?: string; ctwaClid?: string } };
   // Facebook comment: the post / ad the comment is on (its text), so "כמה זה עולה?" is answered about it
   fbContext?: { postText?: string };
   // a late answer to messages that got none (a fault — Haim, 2026-11-15): when the customer wrote (ISO)
@@ -383,9 +383,14 @@ const CAMPAIGN_DAYS = 7;
 export function replyContext(input: TurnInput, customer: any, lastChatAt: string): string {
   const lines: string[] = [];
   const ad = input.waContext?.ad;
-  if (ad && (ad.headline || ad.body)) {
+  // Any referral = a click-to-WhatsApp ad (Meta campaign, Haim 2026-11-30), even with no headline / body.
+  if (ad) {
+    const what = [ad.headline ? `«${ad.headline}»` : "", ad.body ? `— ${ad.body}` : ""].filter(Boolean).join(" ");
     lines.push(
-      `הלקוח הגיע עכשיו בלחיצה על מודעה${ad.sourceType ? ` (${ad.sourceType})` : ""}: ${ad.headline ? `«${ad.headline}»` : ""}${ad.body ? ` — ${ad.body}` : ""}. ענה בהקשר המודעה, בלי לשאול על מה הוא פונה.`
+      `הלקוח הגיע עכשיו מפרסום ממומן (מודעת מטא — פייסבוק / אינסטגרם) שלחץ בה "שלח הודעה בוואטסאפ"${what ? `: ${what}` : ""}. ` +
+        `זה כנראה ליד חדש שעוד לא מכיר אותנו: קבל אותו בחום, אל תשאל על מה הוא פונה (הוא פנה בגלל המודעה), ` +
+        `ואם ההודעה שלו היא הנוסח האוטומטי של המודעה ("יש פרטים נוספים?" / "איך קובעים תור?" וכדומה) — ענה בקצרה על מה שהמודעה מציעה לפי המידע שלך, ` +
+        `ואז הצע לקבוע תור עכשיו (שעות פנויות מהיומן, בלי להמתין שיבקש). אל תציין שאתה יודע שהוא הגיע מפרסום אלא אם שאל.`
     );
   }
   const campaigns = (customer?.campaigns || []).filter((k: any) => k?.sentAt).sort((a: any, b: any) => String(b.sentAt).localeCompare(String(a.sentAt)));
