@@ -3370,8 +3370,43 @@ export async function createApp() {
         waContext: body.waContext,
         fbContext: body.fbContext,
       },
-      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline }
+      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent) }
     );
+  }
+
+  // Another branch of the business's network, with its own bot's knowledge (Haim, 2026-11-30 — a customer asked the
+  // אמירים bot about פרדס חנה and was told it only holds events; it's a full branch with its own bot, hours and
+  // calendar link). The CRM lists the network's other branches; each one's bot is found by its portal business.
+  function branchFor(agent: any): ((name: string) => Promise<any>) | undefined {
+    const crm = crmFor(agent);
+    if (!crm) return undefined;
+    const norm = (x: string) => String(x || "").replace(/[\u0591-\u05C7"'`׳״\-–_.,()]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    return async (name: string) => {
+      const list: { name: string; portalTenantId: number | null }[] = (await crm({ action: "branches" }))?.branches || [];
+      if (!list.length) return { ok: false, error: "העסק הזה לא חלק מרשת סניפים" };
+      const want = norm(name);
+      const hits = list.filter((b) => {
+        const n = norm(b.name);
+        return n.includes(want) || want.includes(n) || want.split(" ").some((w) => w.length > 2 && n.includes(w));
+      });
+      if (hits.length !== 1) return { ok: false, branches: list.map((b) => b.name), error: hits.length ? "כמה סניפים מתאימים — שאל את הלקוח איזה" : "לא נמצא סניף בשם הזה" };
+      const b = hits[0];
+      const found = b.portalTenantId ? await businessBot(String(b.portalTenantId)) : null;
+      if (!found) return { ok: true, branch: b.name, note: "אין לסניף הזה בוט עם מידע ב-BotApp — אם הלקוח רוצה פרטים, העבר לסניף עם transfer_to_branch." };
+      const { agent: other, brain } = found;
+      const text = (await brainTextFor(other)).slice(0, 9000);
+      const qa = (brain.qa || []).slice(0, 40).map((x: any) => `ש: ${x.q}\nת: ${x.a}`).join("\n");
+      const link = String(brain.booking?.link || "").trim();
+      return {
+        ok: true,
+        branch: b.name,
+        booking_link: link || undefined,
+        hours_and_events: voiceHoursSection(brain),
+        qa: qa || undefined,
+        knowledge: text,
+        note: `זה סניף מלא. ענה לפי המידע כאן: כתובת, שעות, אירועים${link ? ", ואת הקישור לקביעת תור שם (booking_link)" : ""}. אל תשתמש בכתובת / שעות של הסניף שלנו.`,
+      };
+    };
   }
 
   // "לא פעיל" in the bots list stops the bot (2026-11-18): nobody answers, neither this bot nor

@@ -60,6 +60,10 @@ export interface TurnDeps {
   // ms timestamp the answer must be ready by (WhatsApp on Vercel: the function is cut off at 60s,
   // and then the customer saw "typing…" and got nothing). The AI is not asked again after it.
   deadline?: number;
+  // Another branch of the same network (Haim, 2026-11-30 — a customer asked the אמירים bot about פרדס חנה and
+  // got "only events there"; it is a full branch): its own bot's knowledge, hours, address and calendar link.
+  // { ok: false, branches: [...] } when the name doesn't match one.
+  branch?: (name: string) => Promise<any>;
 }
 
 export interface TurnResult {
@@ -619,6 +623,10 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
       : "",
     // Haim, 2026-11-01: every picture went to the staff ("העברתי אותה לצוות") — only when the conversation needs it
     "- תמונה מהלקוח (\"[שלח/ה תמונה]\"): אתה לא רואה אותה, והיא נשמרת בשיחה שהצוות קורא. התייחס לכיתוב אם יש, או שאל בקצרה במה מדובר ואיך אפשר לעזור, והמשך את השיחה כרגיל. תמונה היא לא בקשה לנציג: אל תכתוב שהעברת אותה לצוות / שמישהו יבדוק אותה, ואל תקרא ל-note_for_staff בגללה — רק לפי כלל ההעברה לנציג שלמעלה (הלקוח ביקש במפורש, עכשיו או ממש לפני התמונה, למשל \"אשלח לכם מרשם, שנציג יבדוק\").",
+    // Haim, 2026-11-30: a customer asked the אמירים bot about פרדס חנה and was told it's only for events
+    comment
+      ? ""
+      : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — תן את הקישור של אותו סניף. רק אם הלקוח מבקש שנציג מהסניף יחזור אליו, או שאין לך תשובה — transfer_to_branch (צריך מספר נייד). אל תציע את זה מעצמך כשאתה יודע לענות.",
     // Haim, 2026-11-08: a customer who decided not to come goes to "לא רלוונטי" with the reason
     comment
       ? ""
@@ -707,6 +715,23 @@ const TOOLS = [
       type: "object",
       properties: { kind: { type: "string", enum: ["handoff", "bug"] }, text: { type: "string", description: "מה צריך לעשות / מה התקלה, בקצרה" } },
       required: ["kind", "text"],
+    },
+  },
+  {
+    name: "branch_info",
+    description: "מידע על סניף אחר ברשת (למשל פרדס חנה-כרכור כשהלקוח פנה אלינו באמירים, או להפך): הכתובת, השעות, האירועים, הקישור לקביעת תור שלו, ו\"השכל\" של הבוט של אותו סניף — כל מה שהבוט שלו יודע. קרא לזה בכל פעם שהלקוח שואל על סניף אחר, מתי פתוח שם, איפה זה, או רוצה לקבוע שם תור. אל תגיד שהסניף \"רק לאירועים\" — זה סניף מלא כמו שלנו.",
+    parametersJsonSchema: { type: "object", properties: { branch: { type: "string", description: "שם הסניף כפי שהלקוח אמר, למשל 'פרדס חנה'" } }, required: ["branch"] },
+  },
+  {
+    name: "transfer_to_branch",
+    description: "מעביר את הלקוח (ואת הפנייה שלו) לסניף אחר ברשת: הליד עובר ל-CRM של אותו סניף ונציג שם מקבל התראה וחוזר אליו. רק כשהלקוח מבקש שנציג יחזור אליו בעניין שקשור לסניף האחר, או כשהשאלה דורשת את הצוות שם ואין לך את התשובה אחרי branch_info. אחרי שזה הצליח אמור: \"העברתי את הפרטים לסניף X, נציג משם יחזור אליך\".",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        branch: { type: "string", description: "שם הסניף, כפי שהלקוח אמר" },
+        reason: { type: "string", description: "מה הלקוח רוצה שהסניף ידע / יעשה, בקצרה" },
+      },
+      required: ["branch", "reason"],
     },
   },
   {
@@ -1132,6 +1157,27 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       st.notes.push(note);
       if (!test && deps.onNote) await deps.onNote(note).catch((e) => console.warn("[BOT] onNote failed:", e?.message));
       return { ok: true };
+    }
+    case "branch_info": {
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      if (!branch) return { ok: false, error: "חסר שם סניף" };
+      if (!deps.branch) return { ok: false, error: "אין סניפים נוספים מחוברים לעסק הזה" };
+      return await deps.branch(branch);
+    }
+    case "transfer_to_branch": {
+      if (st.voice) return needsConfirmation(st, "voice", VOICE_ASK);
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      const reason = String(args?.reason || "").trim().slice(0, 300);
+      if (!branch || !reason) return { ok: false, error: "חסר שם סניף או סיבה" };
+      if (!st.phone) {
+        return { ok: false, error: "אין לנו איך לחזור ללקוח. בקש בהודעה אחת, בנימוס, את מספר הנייד שלו (ושמו אם אין), ואחרי link_customer_phone קרא שוב." };
+      }
+      if (!deps.crm) return { ok: false, error: "אין חיבור ל-CRM" };
+      if (test) return { ok: true, test: true, note: "שיחת בדיקה — הליד לא הועבר באמת" };
+      const said = (st.userText || "").replace(/^🎤\s*/, "").slice(0, 300);
+      const res = await deps.crm({ action: "transfer_branch", via: input.channel, phone: st.phone, name: st.name, branch, reason, said });
+      if (!res?.ok) return { ok: false, branches: res?.branches, error: res?.error || "ההעברה נכשלה — השאר הערה לנציג (note_for_staff)" };
+      return { ok: true, branch: res.branch, note: `הפרטים הועברו לסניף ${res.branch} והצוות שם קיבל התראה. אמור ללקוח שהעברת את הפרטים ושנציג מהסניף יחזור אליו.` };
     }
     case "mark_not_relevant": {
       // Haim, 2026-11-08: a customer told the bot it's too far for her and won't come — he moved her
