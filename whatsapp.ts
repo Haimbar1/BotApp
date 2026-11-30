@@ -182,6 +182,24 @@ export function answerToWhatsApp(to: string, answer: { reply: string; options: s
     out.push({ payload: { ...base, type: "text", text: { body: reply.slice(0, 4096) } }, text: reply });
     body = "אפשר לבחור מהאפשרויות:";
   }
+  // up to 3 short options → reply buttons right under the message (Haim, 2026-11-30 — no menu to open);
+  // more, or a title over 20 characters (a button's limit) → the list as before
+  const buttons = answer.options.map((o) => o.trim()).filter(Boolean);
+  if (buttons.length && buttons.length <= 3 && buttons.every((t) => [...t].length <= 20)) {
+    out.push({
+      payload: {
+        ...base,
+        type: "interactive",
+        interactive: {
+          type: "button",
+          body: { text: body || "אפשר לבחור:" },
+          action: { buttons: buttons.map((t, i) => ({ type: "reply", reply: { id: `opt_${i + 1}`, title: t } })) },
+        },
+      },
+      text: [body, ...buttons.map((t) => `• ${t}`)].join("\n"),
+    });
+    return out;
+  }
   out.push({
     payload: {
       ...base,
