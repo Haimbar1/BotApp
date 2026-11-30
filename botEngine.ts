@@ -802,10 +802,6 @@ function needsConfirmation(st: TurnState, key: string, ask: string): any | null 
   if (isConfirmed(st, key)) return null;
   // two exams asked in one question ("לקבוע לניצה ב-15:00 וליצחק ב-15:30?") — both wait for the one "yes"
   if (!keysOf(st.pending).includes(key)) st.pending = [...keysOf(st.pending), key].join(";");
-  // the customer said yes to a booking and the tool still asks — the bot is going round in circles
-  if (st.saidYes && key.startsWith("book|") && keysOf(st.confirmed).some((k) => k.startsWith("book|"))) {
-    st.bookTrouble ||= "הלקוח אישר, אבל המועד שאושר לא תאם את המועד שהבוט ניסה לקבוע";
-  }
   return { ok: false, needs_confirmation: true, instruction: ask };
 }
 
@@ -995,7 +991,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         return { ok: false, error: "צריך קודם את מספר הנייד של הלקוח (link_customer_phone)" };
       }
       if (!deps.crm || !input.brain.booking.enabled) {
-        if (st.saidYes) st.bookTrouble ||= "אין לבוט גישה ליומן";
+        if (st.saidYes && name === "book_appointment") st.bookTrouble ||= "אין לבוט גישה ליומן";
         return { ok: false, error: "אין גישה ליומן" };
       }
       // Haim, 2026-11-13: right after booking 14:30 the model called book again on the customer's next
@@ -1013,8 +1009,14 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         };
       }
       // the slot must still be free right now
+      // Haim, 2026-11-30: moving an exam to another time on the SAME day is approved even when the time
+      // is taken by another exam — the staff sort it out and get a WhatsApp alert about it (below).
+      const sameDayMove =
+        name === "reschedule_appointment" &&
+        !!(st.customer?.upcomingExams || []).find((x: any) => String(x.id) === String(args?.exam_id || "") && String(x.start || "").slice(0, 10) === start.slice(0, 10));
       const r = await deps.crm({ action: "busy", from: start.slice(0, 10), to: start.slice(0, 10) });
-      if (!freeSlots(input.brain.booking, r?.busy || [], start.slice(0, 10), 1, (d) => dayHours(input.brain, d).hours).includes(start)) {
+      const slotFree = freeSlots(input.brain.booking, r?.busy || [], start.slice(0, 10), 1, (d) => dayHours(input.brain, d).hours).includes(start);
+      if (!sameDayMove && !freeSlots(input.brain.booking, r?.busy || [], start.slice(0, 10), 1, (d) => dayHours(input.brain, d).hours).includes(start)) {
         // busy because this conversation booked it (the CRM's exam list may lag a minute behind)
         if (st.bookedEarlier.has(start) || st.booked.includes(start)) {
           st.bookAsked = true;
@@ -1062,6 +1064,15 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       }
       const res = await deps.crm({ action: "move", via: input.channel, phone: st.phone, examId: String(args?.exam_id || ""), start });
       st.booked.push(start);
+      if (sameDayMove && !slotFree) {
+        try {
+          const note = await addNote({ agentId, botId, sessionId: input.sessionId, channel: input.channel, phone: st.phone, name: st.name, kind: "handoff", text: `🔁 ${st.name || "לקוח"} ביקש להזיז את התור ${was ? `מ-${showSlot(was)} ` : ""}ל-${showSlot(start)} (אותו יום) — בשעה הזו כבר יש תור אחר ביומן. הבוט אישר את ההזזה; צריך להסדיר ביניהם.` });
+          st.notes.push(note);
+          if (deps.onNote) await deps.onNote(note).catch((e) => console.warn("[BOT] onNote failed:", e?.message));
+        } catch (e: any) {
+          console.warn("[BOT] same-day move note failed:", e?.message);
+        }
+      }
       return { ok: true, from: res.previousStart ? showSlot(res.previousStart) : undefined, to: showSlot(start) };
     }
     case "cancel_appointment": {
@@ -1177,7 +1188,6 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
   return { ok: false, error: "unknown tool" };
 }
 
-const BOOK_WORDS = /לקבוע|לשריין|לרשום|לתאם|להעביר את התור/;
 const STUCK_AGAIN_MS = 6 * 60 * 60 * 1000;
 
 // The customer said yes to booking / moving an exam and it didn't happen this turn (the calendar refused,
@@ -1185,10 +1195,9 @@ const STUCK_AGAIN_MS = 6 * 60 * 60 * 1000;
 // was taken (then the chat goes on). → a handoff note + a CRM task for today with the story. true = done.
 async function bookingStuck(input: TurnInput, deps: TurnDeps, st: TurnState, conv: any): Promise<boolean> {
   if (input.channel === "test" || input.channel === "fb_comment") return false;
-  const yesToBooking =
-    st.saidYes &&
-    (keysOf(st.confirmed).some((k) => /^(?:book|move)\|/.test(k)) || (BOOK_WORDS.test(st.lastBotText) && /\d{1,2}:\d{2}/.test(st.lastBotText)));
-  const reason = st.bookTrouble || (yesToBooking && !st.booked.length && !st.bookAsked ? "הלקוח אישר, אבל התור לא נקבע ביומן" : "");
+  // Haim, 2026-11-30: "צריכים עזרה" only when a booking was really tried and failed (the calendar
+  // errored / no access) — not on guesses, confirmations or moves, which used to flag every chat.
+  const reason = st.bookTrouble;
   if (!reason) return false;
   const recently = (conv?.messages || []).some((m: any) => m.role === "bot" && m.stuck && Date.now() - Date.parse(m.at) < STUCK_AGAIN_MS);
   if (recently) return false;
@@ -1368,7 +1377,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
           out = await runTool(String(call.name), call.args || {}, input, deps, st);
         } catch (e: any) {
           out = { ok: false, error: e?.message || "failed" };
-          if (st.saidYes && /^(?:book|reschedule)_appointment$/.test(String(call.name))) st.bookTrouble ||= `היומן לא קיבל את הפעולה (${String(e?.message || e).slice(0, 120)})`;
+          if (st.saidYes && String(call.name) === "book_appointment") st.bookTrouble ||= `היומן לא קיבל את הפעולה (${String(e?.message || e).slice(0, 120)})`;
         }
         timing.tools.push({ name: String(call.name), ms: Date.now() - tt });
         return { functionResponse: { name: call.name, response: out, ...(call.id ? { id: call.id } : {}) } };
