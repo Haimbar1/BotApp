@@ -898,7 +898,7 @@ async function openLeadFromAd(st: TurnState, input: TurnInput, deps: TurnDeps, n
   try {
     await deps.crm({
       action: "ensure_lead", create_only: true, via: input.channel, phone: st.phone, name: isPlaceholderName(st.name) ? "" : st.name,
-      source: "meta_ad", note, ad: ad ? { headline: ad.headline, sourceId: ad.sourceId, sourceUrl: ad.sourceUrl, ctwaClid: ad.ctwaClid } : undefined,
+      source: "meta_ad", note, wabaId: String(input.agent?.whatsappConfig?.wabaId || "").trim(), ad: ad ? { headline: ad.headline, sourceId: ad.sourceId, sourceUrl: ad.sourceUrl, ctwaClid: ad.ctwaClid } : undefined,
     });
   } catch (e: any) {
     console.warn("[BOT] opening a lead from the ad failed:", e?.message);
