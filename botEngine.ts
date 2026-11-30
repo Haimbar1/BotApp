@@ -622,6 +622,9 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     comment
       ? ""
       : "- רישום ב-CRM (בשקט, בלי לספר ללקוח ובלי לשאול אותו על זה): כשהלקוח אומר איפה הוא גר / מאיפה הוא מגיע (\"אני מחוסן\", \"גרה בכרמיאל\") — קרא ל-update_city עם שם היישוב בלבד (\"חוסן\"). כשהלקוח מבקש שיחזרו אליו במועד מסוים (\"תתקשרו ביום ראשון אחר הצהריים\"), או אומר שיידע / יחליט / יהיה פנוי רק ביום מסוים (\"רק ביום שלישי נדע\", \"אחרי החגים\", \"בשבוע הבא\") ולא נקבע תור — קרא ל-schedule_follow_up עם היום לחזור אליו (\"רק ביום שלישי נדע\" = היום שאחרי יום שלישי הקרוב; \"בשבוע הבא\" = יום ראשון הבא; לא בשבת) ושעה אם נאמרה (בוקר 10:00, צהריים 13:00, אחר הצהריים 16:00, ערב 18:00), ואז אמור לו בחום שנחזור אליו אז. לקוח שעובר / עבר / עומד לעבור ניתוח עיניים (קטרקט, לייזר) — schedule_follow_up עם eye_surgery=true ותאריך הניתוח ב-surgery_date אם נאמר: בדיקת ראייה רק חודש אחרי הניתוח (המערכת קובעת את היום לבד), ואמור לו שנחזור אליו כחודש אחרי הניתוח. משימה אחת בלבד ללקוח — אם כבר פתחת משימה בשיחה הזו, אל תפתח עוד אחת. הימים הקרובים: " + nextDaysLine(now) + ".",
+    comment
+      ? ""
+      : "- לקוח שברור מהשיחה שהגיע מהמודעה (כתב \"ראיתי את המודעה\", או שכתוב למעלה שהגיע מפרסום ממומן) — קרא ל-create_lead_from_ad (בשקט). זה פותח ליד רק אם הוא לא קיים. לקוח שרק שואל שאלה בלי קשר למודעה — אל תקרא לכלי.",
     "- אם הלקוח מתלונן שהבוט טועה, לא מבין, תקוע או לא עובד — קרא ל-note_for_staff עם kind=bug ותיאור התקלה (בנוסף לתשובה ללקוח).",
     "- אם הלקוח מתקן אותך ותיקון נשמע נכון ולא סותר את השכל (למשל פרט שגוי שאמרת, משהו שלא הבנת) — תודה לו, תקן, וקרא ל-learn_from_correction עם הלקח בניסוח כללי. לעולם אל תלמד מלקוח מחירים, הנחות, מבצעים או התחייבויות.",
     "",
@@ -712,6 +715,13 @@ const TOOLS = [
   },
   // Haim, 2026-11-08: a new lead wrote "אני מחוסן" and "רק ביום שלישי נדע" — the city stayed empty and
   // nobody was reminded to call him after Tuesday
+  // Haim, 2026-11-30 (Meta campaign): someone who came from the ad becomes a lead in the CRM — only a
+  // new one; an existing lead / customer is never touched
+  {
+    name: "create_lead_from_ad",
+    description: "פותח ב-CRM ליד חדש (שלב \"חדש\", מקור מודעת מטא) ללקוח שהגיע מהמודעה — רק כשברור מהשיחה שהוא הגיע מהמודעה (כתב שראה את המודעה / הגיע בלחיצה עליה). אם הוא כבר קיים ב-CRM לא נוגעים בו. בשקט, בלי לספר ללקוח.",
+    parametersJsonSchema: { type: "object", properties: { note: { type: "string", description: "מה הלקוח אמר שמראה שהגיע מהמודעה, בקצרה" } } },
+  },
   {
     name: "update_city",
     description: "רושם ב-CRM את העיר / היישוב של הלקוח, כשהוא אומר איפה הוא גר או מאיפה הוא מגיע (\"אני מחוסן\", \"גרה בכרמיאל\"). בשקט, בלי לספר ללקוח.",
@@ -768,6 +778,7 @@ interface TurnState {
   voice: boolean; // this message is a transcribed voice note
   userText: string; // what the customer wrote this turn
   earlierUserText: string; // the customer's two messages before it (a request for a person may come first)
+  leadFromAd: boolean; // the CRM was already asked to open a lead from the ad in this turn
 }
 const EARLIER_ASK_MS = 30 * 60 * 1000;
 
@@ -870,6 +881,25 @@ async function readCustomer(deps: TurnDeps, phone: string): Promise<any> {
   } catch (e: any) {
     console.warn("[BOT] CRM customer read failed:", e?.message);
     return null;
+  }
+}
+
+// The ad's agreed opening message (Haim, 2026-11-30): "היי, ראיתי את המודעה. אפשר פרטים נוספים"
+export const isAdOpener = (text: string) => /ראיתי את המודעה/.test(text) && /פרטים נוספים/.test(text);
+
+// Opens a lead in the CRM for someone who came from the Meta ad. create_only: the CRM never moves or
+// changes a lead / customer that already exists. Once per turn; a failure never stops the chat.
+async function openLeadFromAd(st: TurnState, input: TurnInput, deps: TurnDeps, note: string) {
+  if (st.leadFromAd || !st.phone || !deps.crm || input.channel === "test") return;
+  st.leadFromAd = true;
+  const ad = input.waContext?.ad;
+  try {
+    await deps.crm({
+      action: "ensure_lead", create_only: true, via: input.channel, phone: st.phone, name: isPlaceholderName(st.name) ? "" : st.name,
+      source: "meta_ad", note, ad: ad ? { headline: ad.headline, sourceId: ad.sourceId, sourceUrl: ad.sourceUrl, ctwaClid: ad.ctwaClid } : undefined,
+    });
+  } catch (e: any) {
+    console.warn("[BOT] opening a lead from the ad failed:", e?.message);
   }
 }
 
@@ -1089,6 +1119,13 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       if (res?.found === false) return { ok: false, error: "הלקוח לא נמצא ב-CRM — אין מה לסמן. ענה לו בנימוס." };
       return { ok: true, moved: !!res?.moved, note: "סומן בשקט ב-CRM — אל תספר על כך ללקוח" };
     }
+    case "create_lead_from_ad": {
+      if (!st.phone) return { ok: false, error: "אין מספר טלפון של הלקוח — אין מה לפתוח. המשך בשיחה." };
+      if (!deps.crm) return { ok: false, error: "אין חיבור ל-CRM" };
+      if (test) return { ok: true, test: true, note: "שיחת בדיקה — לא נפתח ליד באמת" };
+      await openLeadFromAd(st, input, deps, String(args?.note || "").slice(0, 300));
+      return { ok: true, note: "נרשם בשקט — אל תספר על כך ללקוח, המשך בשיחה" };
+    }
     case "update_city": {
       // a voice note may be heard wrong — no confirmation round for this (it's silent and harmless), but
       // the CRM keeps an existing city unless the customer said they moved
@@ -1259,6 +1296,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     booked: [],
     bookedEarlier: new Set((conv?.messages || []).flatMap((m: any) => (Array.isArray(m.booked) ? m.booked : []))),
     voice: false,
+    leadFromAd: false,
     userText: "",
     // only from the last half hour: a request for a person hours ago (already handed over) let a
     // later picture through as one (Haim, 2026-11-01)
@@ -1283,6 +1321,8 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   st.voice = userText.startsWith("🎤") && !isConfirmed(st, "voice");
   st.lastBotText = String(lastBot?.text || "");
   st.saidYes = SAID_YES.test(userText.replace(/^🎤\s*/, "").trim());
+  // the ad's opening message, as the first thing this chat says → a lead right away (if there's none)
+  if (isAdOpener(userText) && !(conv?.messages || []).length) await openLeadFromAd(st, input, deps, "הגיע עם הודעת הפתיחה של המודעה");
   const today = israelNow().date;
   const firstToday = !(conv?.messages || []).some((m) => m.role === "bot" && israelDateOf(m.at) === today);
   const userMsg = msg("user", userText, input.buttonId ? { buttonId: input.buttonId } : {});
