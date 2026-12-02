@@ -1792,8 +1792,10 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
   const phone = normalizeIsraeliPhone(args?.phone);
   const hoursFor = (d: string) => dayHours(brain, d).hours;
   // the exam the call is about (the CRM's {{exam_id}}), else the customer's next one
+  let customerCard: any = null;
   const theExam = async () => {
     const c = phone ? await crm({ action: "customer", phone }) : null;
+    customerCard = c;
     const list = (c?.upcomingExams || []) as { id: string; start: string }[];
     const wanted = String(args?.exam_id || "").trim();
     return (wanted && list.find((x) => x.id === wanted)) || list[0];
@@ -1873,7 +1875,10 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       const start = String(args?.start || "");
       if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start)) return { ok: false, say_instead: "רגע, נבדוק שוב את המועדים הפנויים", note: "בדיקת מועדים מחדש ואז להעביר עם slot_code בדיוק כפי שחזר" };
       const exam = await theExam();
-      if (!exam) return { ok: false, say_instead: "לא מצאנו את התור במערכת — הצוות יחזור לבדוק ולתאם", reason: "no-exam" };
+      // No exam on the calendar (Haim, 2026-12-02 — נועה told הילה דביר "booked Thursday 12:00" and nothing was
+      // written: the agent has no booking tool, and this one answered "no exam"): the customer has no exam, so
+      // this books a new one at that time, with the same checks.
+      if (!exam && !phone) return { ok: false, say_instead: "לא מצאנו את התור במערכת — הצוות יחזור לבדוק ולתאם", reason: "no-exam" };
       // Any free time inside the day's reception hours (Haim, 2026-10-26: the customer asked for 14:30,
       // and only the 20-minute grid's 14:20 / 14:40 were accepted) — not in the next hour, and not
       // overlapping anything on the calendar but the exam being moved itself
@@ -1883,12 +1888,12 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       const now = israelNow();
       const soon = `${now.date}T${fromMinutes(Math.min(toMinutes(now.time) + 60, 24 * 60 - 1))}`;
       const end = `${start.slice(0, 10)}T${fromMinutes(b)}`;
-      const ownEnd = new Date(Date.parse(`${exam.start}:00Z`) + len * 60000).toISOString().slice(0, 16);
+      const ownEnd = exam ? new Date(Date.parse(`${exam.start}:00Z`) + len * 60000).toISOString().slice(0, 16) : "";
       const r = await crm({ action: "busy", from: start.slice(0, 10), to: start.slice(0, 10) });
       const clash = (r?.busy || []).some((x: { start: string; end: string }) => {
         const from = x.start > start ? x.start : start;
         const to = x.end < end ? x.end : end;
-        return from < to && !(from >= exam.start && to <= ownEnd); // an overlap only with itself is fine
+        return from < to && !(exam && from >= exam.start && to <= ownEnd); // an overlap only with itself is fine
       });
       if (!inHours || start < soon || clash) {
         return {
@@ -1896,6 +1901,12 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
           say_instead: !inHours ? "בשעה הזו אין קבלה — להציע מועדים פנויים בשעות הקבלה" : "המועד הזה תפוס — להציע מועדים פנויים אחרים",
           reason: !inHours ? "outside-hours" : start < soon ? "too-soon" : "busy",
         };
+      }
+      if (!exam) {
+        const rawName = String(customerCard?.name || customerCard?.lead?.name || "").trim();
+        const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: brain.booking.slotMinutes });
+        if (!booked || booked.ok === false) return { ok: false, say_instead: "לא הצלחנו לרשום את התור ביומן — הצוות יחזור לתאם", reason: "book-failed" };
+        return { ok: true, say: `התור נקבע ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
       }
       const res = await crm({ action: "move", via: "voice", phone, examId: exam.id, start });
       return { ok: true, say: `התור הועבר מ${spokenSlot(res?.previousStart || exam.start)} ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
