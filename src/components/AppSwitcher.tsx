@@ -9,7 +9,7 @@ interface SwitcherModule {
   base_url: string;
 }
 
-const ICONS: Record<string, string> = { CRM: "📇", WHATSAPP: "💬", TASKS: "✅", BOTAPP: "🤖", SITE: "🌐", PRICING: "🧮", PURCHASING: "🛒", ONBOARDING: "🚀", TASKSYSTEM: "✅" };
+const ICONS: Record<string, string> = { CRM: "📇", WHATSAPP: "💬", TASKS: "✅", BOTAPP: "🤖", SITE: "🌐", PRICING: "🧮", SEOGEO: "🔎", SEO: "🔎", MARKETING: "📣", CAD: "📐", AUTOCAD: "📐", DXF: "📐", PURCHASING: "🛒", ONBOARDING: "🚀", TASKSYSTEM: "✅" };
 
 // The marketing module (organic + paid posts) - by its key, or its name if the key was typed differently.
 const isMarketingModule = (m: { key: string; name?: string | null }) =>
@@ -93,7 +93,7 @@ export const AppSwitcher: React.FC<{ token: string | null }> = ({ token }) => {
       {isOpen && pos && (
         <div
           ref={panelRef}
-          style={{ position: "fixed", top: pos.top, left: pos.left, width: 256 }}
+          style={{ position: "fixed", top: pos.top, left: pos.left, width: 256, maxHeight: "70vh", overflowY: "auto" }}
           className="bg-[#171A24] text-slate-200 rounded-xl shadow-2xl border border-slate-800 p-3 z-50"
         >
           {modules === null ? (
