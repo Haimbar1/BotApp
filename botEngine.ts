@@ -506,12 +506,14 @@ function eventsSection(brain: BotBrain, today: string): string {
 }
 
 // Haim, 2026-12-02: a customer who can't come because of the weather gets a better day, not a cancellation
-function weatherSection(days: WeatherDay[] | null | undefined, bookingOn: boolean): string {
+function weatherSection(days: WeatherDay[] | null | undefined, bookingOn: boolean, city = ""): string {
   if (!days?.length) return "";
+  const link = city ? `https://www.google.com/search?q=${encodeURIComponent("מזג אוויר " + city)}` : "";
   const lines = days.map((d) => `- ${showDay(d.date)}: ${d.summary}${d.bad ? " ⚠️ מזג אוויר קשה" : ""}`);
   return (
     "\n# תחזית מזג האוויר באזור הסניף (10 ימים קדימה)\n" +
     lines.join("\n") +
+    (link ? `\n- בכל פעם שאתה מציין מזג אוויר ללקוח — אל תכתוב \"לא יהיה גשם\" כעובדה: אם יש סיכוי לגשם (באחוזים בתחזית) אמור זאת, והוסף בסוף את הקישור לתחזית המלאה: ${link}` : "") +
     "\n- זה מידע, לא נושא שיחה: אל תציג תחזית ואל תפתח בה אם הלקוח לא שאל / לא הזכיר מזג אוויר. תחזית רחוקה פחות מדויקת — אל תתחייב (\"לפי התחזית\" / \"נראה שיהיה\").\n" +
     "- לקוח שמבקש לקבוע תור (חדש, או הזזה) ומציין העדפת מזג אוויר (\"בימים פחות גשומים\", \"כשלא חם\", \"ביום שמשי\"): זה נושא שהוא הזכיר — קרא ל-get_available_slots עם good_weather_only=true (אם יש כלי קביעה), הצע רק מועדים בימים בלי ⚠️ וציין בקצרה את מזג האוויר של כל יום (\"ביום חמישי צפוי יום שמשי, 24°\"). אם בכל הימים בטווח התחזית קשה — אמור זאת בכנות והצע לבדוק שבוע מאוחר יותר. אל תתעלם מהבקשה.\n" +
     "- לקוח שכותב שלא יגיע / מתלבט אם להגיע בגלל מזג האוויר (גשם, סערה, חום, רוחות, שלג): אל תבטל ואל תקבל את זה כביטול. הבע הבנה בקצרה, ובדוק בתחזית למעלה אם התור שלו (או היום שהוא מדבר עליו) באמת יום קשה — אם התחזית טובה יותר ממה שהוא חושב, אמור לו בעדינות. אם היום קשה — הצע להזיז ליום עם מזג אוויר טוב יותר: " +
@@ -596,7 +598,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
       ? `\n# הפוסט / המודעה שעליהם הלקוח הגיב\n«${input.fbContext.postText.slice(0, 1500)}»\nהתגובה שלו היא על זה (למשל "כמה זה עולה?", "פרטים", "עד מתי?") — ענה בהקשר הזה בלי לשאול על מה הוא מדבר.`
       : "",
     eventsSection(input.brain, now.date),
-    weatherSection(input.weather, bookingOn),
+    weatherSection(input.weather, bookingOn, String(input.brain?.weather?.city || "").trim()),
     comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn) : "",
     input.late
       ? `\n# תשובה באיחור\nהלקוח כתב ב-${showSlot(`${israelDateOf(input.late.since)}T${new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(input.late.since))}`)} ולא קיבל תשובה בגלל תקלה טכנית אצלנו. הודעת הלקוח למטה היא כל מה שכתב מאז. שורת התנצלות על העיכוב כבר נוספת מעל התשובה שלך — אל תתנצל שוב ואל תפתח בברכה ארוכה; ענה ישר עניינית על מה שכתב. אם ביקש משהו שתלוי בזמן (למשל תור להיום) — בדוק מחדש מה עוד אפשרי עכשיו.`

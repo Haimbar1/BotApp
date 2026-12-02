@@ -104,7 +104,9 @@ export async function forecastFor(city: string, days = 10): Promise<WeatherDay[]
       ...day,
       bad: !!why,
       why,
-      summary: `${emoji} ${why || words} ${Math.round(day.tMax)}°/${Math.round(day.tMin)}°`.replace(/\s+/g, " ").trim(),
+      summary: `${emoji} ${why || words} ${Math.round(day.tMax)}°/${Math.round(day.tMin)}°${
+        !why && (day.rainChance >= 30 || day.rainMm >= 0.5) ? ` (סיכוי לגשם ${Math.round(day.rainChance)}%${day.rainMm >= 0.5 ? `, ~${Math.round(day.rainMm * 10) / 10} מ״מ` : ""})` : ""
+      }`.replace(/\s+/g, " ").trim(),
     };
   });
   forecastCache.set(key, { at: Date.now(), days: out });
