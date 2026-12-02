@@ -1,6 +1,6 @@
 import type { GoogleGenAI } from "@google/genai";
 import { HDate, HebrewCalendar, flags } from "@hebcal/core";
-import { forecastFor, type WeatherDay } from "./weather";
+import { forecastFor, type WeatherDay } from "./weather.js";
 import {
   addLesson,
   addNote,
