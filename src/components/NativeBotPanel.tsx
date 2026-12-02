@@ -390,7 +390,7 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
         <div className="border border-slate-800 rounded-lg p-2.5 flex flex-col gap-2">
           <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
             <input type="checkbox" checked={!!brain.weather?.enabled} onChange={(e) => edit({ weather: { enabled: e.target.checked, city: brain.weather?.city || "" } })} />
-            🌦️ תחזית מזג אוויר — לקוח שלא מגיע בגלל מזג האוויר מקבל הצעה ליום טוב יותר (במקום ביטול)
+            🌦️ תחזית מזג אוויר — הבוט מציע ימים עם מזג אוויר טוב כשלקוח מבקש "ימים פחות גשומים", ומציע הזזה ליום טוב יותר במקום ביטול כשלא יכול להגיע בגלל מזג האוויר. (הלשונית: "🤖 הבוט החכם" ← כרטיס "🗓️ אירועים וימים מיוחדים")
           </label>
           {brain.weather?.enabled && (
             <label className="flex items-center gap-2 text-[11px] text-slate-300">
