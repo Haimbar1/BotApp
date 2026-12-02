@@ -1,5 +1,6 @@
 import type { GoogleGenAI } from "@google/genai";
 import { HDate, HebrewCalendar, flags } from "@hebcal/core";
+import { forecastFor, type WeatherDay } from "./weather";
 import {
   addLesson,
   addNote,
@@ -50,6 +51,8 @@ export interface TurnInput {
   fbContext?: { postText?: string };
   // a late answer to messages that got none (a fault — Haim, 2026-11-15): when the customer wrote (ISO)
   late?: { since: string };
+  // the branch's forecast (weather.ts), read at the start of the turn when the owner turned it on
+  weather?: WeatherDay[] | null;
 }
 
 export interface TurnDeps {
@@ -502,6 +505,22 @@ function eventsSection(brain: BotBrain, today: string): string {
   );
 }
 
+// Haim, 2026-12-02: a customer who can't come because of the weather gets a better day, not a cancellation
+function weatherSection(days: WeatherDay[] | null | undefined, bookingOn: boolean): string {
+  if (!days?.length) return "";
+  const lines = days.map((d) => `- ${showDay(d.date)}: ${d.summary}${d.bad ? " ⚠️ מזג אוויר קשה" : ""}`);
+  return (
+    "\n# תחזית מזג האוויר באזור הסניף (10 ימים קדימה)\n" +
+    lines.join("\n") +
+    "\n- זה מידע, לא נושא שיחה: אל תציג תחזית ואל תפתח בה אם הלקוח לא שאל / לא הזכיר מזג אוויר. תחזית רחוקה פחות מדויקת — אל תתחייב (\"לפי התחזית\" / \"נראה שיהיה\").\n" +
+    "- לקוח שכותב שלא יגיע / מתלבט אם להגיע בגלל מזג האוויר (גשם, סערה, חום, רוחות, שלג): אל תבטל ואל תקבל את זה כביטול. הבע הבנה בקצרה, ובדוק בתחזית למעלה אם התור שלו (או היום שהוא מדבר עליו) באמת יום קשה — אם התחזית טובה יותר ממה שהוא חושב, אמור לו בעדינות. אם היום קשה — הצע להזיז ליום עם מזג אוויר טוב יותר: " +
+    (bookingOn
+      ? "קרא ל-get_available_slots עם good_weather_only=true (מחזיר מועדים רק בימים בלי ⚠️), הצע 2–3 מועדים קרובים לתור המקורי עם מזג האוויר שלהם (\"ביום חמישי צפוי יום שמשי, 24°\"), ואחרי שבחר ואישר — reschedule_appointment (לא cancel_appointment) עם ה-exam_id. אם הוא לא רוצה להזיז — השאר את התור כמו שהוא. "
+      : "הצע בקצרה ימים שהתחזית בהם טובה (בלי ⚠️) לפי שעות הקבלה שבשכל. ") +
+    "תור שמועד ההזזה שלו נקבע — אישור מפורש קודם, כמו תמיד."
+  );
+}
+
 // "יום שלישי = 10.11 (2026-11-10)" for the coming 9 days — so "after Tuesday" becomes a date without counting
 function nextDaysLine(now: { date: string }): string {
   const [y, m, d] = now.date.split("-").map(Number);
@@ -576,6 +595,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
       ? `\n# הפוסט / המודעה שעליהם הלקוח הגיב\n«${input.fbContext.postText.slice(0, 1500)}»\nהתגובה שלו היא על זה (למשל "כמה זה עולה?", "פרטים", "עד מתי?") — ענה בהקשר הזה בלי לשאול על מה הוא מדבר.`
       : "",
     eventsSection(input.brain, now.date),
+    weatherSection(input.weather, bookingOn),
     comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn) : "",
     input.late
       ? `\n# תשובה באיחור\nהלקוח כתב ב-${showSlot(`${israelDateOf(input.late.since)}T${new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(input.late.since))}`)} ולא קיבל תשובה בגלל תקלה טכנית אצלנו. הודעת הלקוח למטה היא כל מה שכתב מאז. שורת התנצלות על העיכוב כבר נוספת מעל התשובה שלך — אל תתנצל שוב ואל תפתח בברכה ארוכה; ענה ישר עניינית על מה שכתב. אם ביקש משהו שתלוי בזמן (למשל תור להיום) — בדוק מחדש מה עוד אפשרי עכשיו.`
@@ -676,6 +696,7 @@ const TOOLS = [
         week_after: { type: "string", description: "ללחיצה על \"שבוע הבא\": המועד האחרון שהצעת ללקוח (YYYY-MM-DDTHH:mm) — מחזיר את השבוע שאחריו (מיום ראשון)" },
         days: { type: "number", description: "כמה ימים לבדוק, ברירת מחדל 7" },
         time_of_day: { type: "string", enum: ["any", "morning", "afternoon", "evening"], description: "העדפת הלקוח" },
+        good_weather_only: { type: "boolean", description: "רק ימים בלי מזג אוויר קשה לפי התחזית — כשהלקוח לא מגיע בגלל מזג האוויר (דורש שהתחזית מופעלת)" },
       },
     },
   },
@@ -987,6 +1008,18 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       if (tod === "morning") slots = slots.filter((s) => hour(s) < 12);
       else if (tod === "afternoon") slots = slots.filter((s) => hour(s) >= 12 && hour(s) < 16);
       else if (tod === "evening") slots = slots.filter((s) => hour(s) >= 16);
+      // Haim, 2026-12-02: a customer who can't come in the rain is offered only the days the forecast is fine
+      const forecast = new Map((input.weather || []).map((w) => [w.date, w] as const));
+      let weatherNote: string | undefined;
+      if (args?.good_weather_only) {
+        if (forecast.size) {
+          slots = slots.filter((s) => {
+            const w = forecast.get(s.slice(0, 10));
+            return !w || !w.bad; // beyond the forecast's range = unknown, kept
+          });
+        } else weatherNote = "אין תחזית זמינה — הצג את המועדים כרגיל ואל תתחייב על מזג האוויר";
+      }
+      const weatherByDay = [...new Set(slots.map((s) => s.slice(0, 10)))].filter((d) => forecast.has(d)).map((d) => ({ date: showDay(d), weather: forecast.get(d)!.summary }));
       slots.forEach((s) => st.slotsOffered.add(s));
       // Haim, 2026-10-23: first the week's reception days and hours in general, then 2 times from
       // each day (Friday too) as the buttons — the earliest and one later in the day
@@ -1006,6 +1039,9 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         receptionHours,
         // closed / different hours in this range — say so (and why) when it matters to the customer
         ...(specialDays.length ? { specialDays } : {}),
+        ...(weatherByDay.length ? { weatherByDay } : {}),
+        ...(weatherNote ? { weatherNote } : {}),
+        ...(args?.good_weather_only && forecast.size && !slots.length ? { weatherNote: "בכל הימים בטווח התחזית קשה — בדוק טווח מאוחר יותר (from_date) או הצע להשאיר את התור" } : {}),
         suggested: suggested.slice(0, 8).map((s) => ({ start: s, button: slotButton(s) })),
         allFree: slots.slice(0, 40).map((s) => ({ start: s, show: showSlot(s) })),
         lastSuggested: suggested.slice(0, 8).slice(-1)[0] || null,
@@ -1351,11 +1387,14 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   // the conversation and the CRM card are read at the same time
   const givenPhone = normalizeIsraeliPhone(input.phone || "");
   const t0 = Date.now();
-  const [conv, givenCustomer, calendarEvents] = await Promise.all([
+  const weatherCity = input.brain.weather?.enabled && input.channel !== "fb_comment" ? String(input.brain.weather.city || "").trim() : "";
+  const [conv, givenCustomer, calendarEvents, weather] = await Promise.all([
     getConversation(botId, input.sessionId),
     givenPhone ? readCustomer(deps, givenPhone).finally(() => (timing.customer = Date.now() - t0)) : Promise.resolve(null),
     readCalendarEvents(deps),
+    weatherCity ? forecastFor(weatherCity, 10).catch(() => null) : Promise.resolve(null),
   ]);
+  if (weather) input = { ...input, weather };
   // the events on the branch calendar count like the ones on the bot's own screen
   if (calendarEvents.length) input = { ...input, brain: { ...input.brain, events: [...(input.brain.events || []), ...calendarEvents] } };
   const st: TurnState = {

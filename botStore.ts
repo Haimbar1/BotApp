@@ -61,6 +61,9 @@ export interface BotBrain {
   events?: BotEvent[];
   // no appointments on the official holidays (yom tov, Yom Kippur, Independence Day) — on unless turned off
   closedOnHolidays?: boolean;
+  // the branch's weather forecast for the bot (weather.ts): a customer who can't come because of it is
+  // offered a better day. city = the branch's town (looked up on Open-Meteo)
+  weather?: { enabled: boolean; city: string };
   // free text the owner adds for the voice bot only
   voiceNotes?: string;
   // the owner's own version of a voice call's prompt, per kind of call (new_lead / confirm / general);

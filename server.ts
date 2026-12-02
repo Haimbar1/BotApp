@@ -4248,6 +4248,7 @@ export async function createApp() {
         .map((e: any) => ({ ...e, to: /^\d{4}-\d{2}-\d{2}$/.test(e.to) && e.to > e.from ? e.to : "" }))
         .slice(0, 200),
       closedOnHolidays: b.closedOnHolidays !== false,
+      weather: { enabled: !!b.weather?.enabled, city: String(b.weather?.city || "").trim().slice(0, 60) },
       ...(b.autofilledAt ? { autofilledAt: String(b.autofilledAt) } : {}),
     };
     try {

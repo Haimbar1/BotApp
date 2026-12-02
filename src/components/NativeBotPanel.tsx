@@ -25,6 +25,7 @@ interface Brain {
   autofilledAt?: string;
   events?: BotEvent[];
   closedOnHolidays?: boolean;
+  weather?: { enabled: boolean; city: string };
 }
 interface BotEvent { id: string; from: string; to?: string; title: string; details?: string; place?: string; effect: "closed" | "hours" | "info"; hours?: string }
 interface ChatLine { role: "user" | "bot"; text: string; options?: string[] }
@@ -386,6 +387,18 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
           <input type="checkbox" checked={brain.closedOnHolidays !== false} onChange={(e) => edit({ closedOnHolidays: e.target.checked })} />
           סגור בחגים הרשמיים — ראש השנה, יום כיפור, סוכות, שמיני עצרת, פסח (א׳ וז׳), שבועות, יום העצמאות (הבוט לא קובע בהם תורים)
         </label>
+        <div className="border border-slate-800 rounded-lg p-2.5 flex flex-col gap-2">
+          <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" checked={!!brain.weather?.enabled} onChange={(e) => edit({ weather: { enabled: e.target.checked, city: brain.weather?.city || "" } })} />
+            🌦️ תחזית מזג אוויר — לקוח שלא מגיע בגלל מזג האוויר מקבל הצעה ליום טוב יותר (במקום ביטול)
+          </label>
+          {brain.weather?.enabled && (
+            <label className="flex items-center gap-2 text-[11px] text-slate-300">
+              יישוב הסניף
+              <input className={`${input} w-48`} value={brain.weather?.city || ""} placeholder="למשל: כרמיאל" onChange={(e) => edit({ weather: { enabled: true, city: e.target.value } })} />
+            </label>
+          )}
+        </div>
         {events.map((ev) => (
           <div key={ev.id} className={`border border-slate-800 rounded-lg p-2.5 flex flex-col gap-2 ${(ev.to || ev.from) < new Date().toISOString().slice(0, 10) ? "opacity-50" : ""}`}>
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
