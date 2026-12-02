@@ -508,7 +508,10 @@ export async function createApp() {
       if (!email) return res.status(401).json({ error: "unauthorized" });
       if (!moduleKey) return res.status(400).json({ error: "missing-module-key" });
       if (!process.env.SSO_SHARED_SECRET) return res.status(500).json({ error: "sso-not-configured" });
-      const { ok, status, data } = await callPortalSso("token-for", email, { moduleKey });
+      // open the other system in the business this session works in (not the portal's default one)
+      const authHeader = String(req.headers.authorization || "");
+      const sessionTenant = Number(getSession(authHeader.substring(7))?.tenantId) || undefined;
+      const { ok, status, data } = await callPortalSso("token-for", email, { moduleKey, tenantId: sessionTenant });
       if (!ok) return res.status(status).json(data);
       const sep = data.baseUrl.includes("?") ? "&" : "?";
       res.json({ redirectUrl: `${data.baseUrl}${sep}sso_token=${encodeURIComponent(data.ssoToken)}` });

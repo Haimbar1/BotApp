@@ -102,6 +102,16 @@ export const AppSwitcher: React.FC<{ token: string | null }> = ({ token }) => {
             <p className="text-xs text-slate-500 text-center py-4">אין מערכות נוספות זמינות</p>
           ) : (
             <div className="grid grid-cols-3 gap-2">
+              <a
+                href="https://portal.smartesek.com"
+                target="_blank"
+                rel="noreferrer"
+                title="מעבר לפורטל"
+                className="flex flex-col items-center gap-1 p-2 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <span className="text-2xl">🏠</span>
+                <span className="text-[10px] text-slate-300 truncate w-full text-center">הפורטל</span>
+              </a>
               {modules.map((m) => (
                 <button
                   key={m.key}
