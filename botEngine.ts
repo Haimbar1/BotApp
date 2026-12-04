@@ -955,6 +955,13 @@ export function adWelcomeMessage(firstName: string): string {
     "✍️ אפשר גם לכתוב לי חופשי, או לשלוח הודעה קולית 🎤",
   ].join("\n");
 }
+// The name in a lead form the customer filled from an ad ("Full name: …" / "שם מלא: …") — Haim, 2026-12-04:
+// סאמיה חליחל's Messenger form carried her name and the CRM card was opened as "לא ידוע"
+export function formFullName(text: string): string {
+  const m = String(text || "").match(/(?:full[ _]?name|שם מלא)\s*:?\s*([^\n\r]{2,60})/i);
+  const n = (m?.[1] || "").replace(/\s+/g, " ").trim();
+  return n && !isPlaceholderName(n) && !/\d/.test(n) ? n : "";
+}
 export const isAdOpener = (text: string) => /ראיתי את המודעה/.test(text) && /פרטים נוספים/.test(text);
 
 // Opens a lead in the CRM for someone who came from the Meta ad. create_only: the CRM never moves or
@@ -982,6 +989,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       const phone = normalizeIsraeliPhone(args?.phone);
       if (!phone) return { ok: false, error: "המספר לא נראה כמו מספר טלפון ישראלי תקין — בקש שוב בנימוס" };
       st.phone = phone;
+      if (isPlaceholderName(st.name)) { const fn = formFullName(input.text); if (fn) st.name = fn; }
       st.customer = await readCustomer(deps, phone);
       if (!isPlaceholderName(st.customer?.name) && isPlaceholderName(st.name)) st.name = st.customer.name;
       return { ok: true, customer: customerSection(st.customer, phone, false) };
@@ -1244,6 +1252,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       if (!st.phone) return { ok: false, error: "אין מספר טלפון של הלקוח — אין מה לפתוח. המשך בשיחה." };
       if (!deps.crm) return { ok: false, error: "אין חיבור ל-CRM" };
       if (test) return { ok: true, test: true, note: "שיחת בדיקה — לא נפתח ליד באמת" };
+      if (isPlaceholderName(st.name)) { const fn = formFullName(input.text); if (fn) st.name = fn; }
       await openLeadFromAd(st, input, deps, String(args?.note || "").slice(0, 300));
       return { ok: true, note: "נרשם בשקט — אל תספר על כך ללקוח, המשך בשיחה" };
     }
