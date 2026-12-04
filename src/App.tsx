@@ -55,6 +55,7 @@ import ReactMarkdown from "react-markdown";
 import { promptTemplates, PromptTemplate } from "./templates";
 import SmartBusinessLogo from "./components/SmartBusinessLogo";
 import { AppSwitcher } from "./components/AppSwitcher";
+import { BusinessSwitcher } from "./components/BusinessSwitcher";
 import { HelpWidget } from "./components/HelpWidget";
 import { AppSettingsMenu } from "./components/AppSettingsMenu";
 import CountryPhoneInput from "./components/CountryPhoneInput";
@@ -5948,6 +5949,7 @@ ${videos || "(לא הוגדר)"}
           
           <div className="flex items-center gap-3">
             <AppSwitcher token={sessionToken || null} />
+            <BusinessSwitcher token={sessionToken || null} />
             <AppSettingsMenu
               showPortalAdmin={true}
               appItems={

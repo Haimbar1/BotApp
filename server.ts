@@ -520,6 +520,38 @@ export async function createApp() {
     }
   });
 
+  // In-app "switch business": the businesses (from the portal) where this person has access to BotApp,
+  // and a portal SSO token for the chosen one. The client then signs in with it through /api/auth/sso
+  // like a normal portal sign-in, so the portal's access check is the only authority.
+  app.get("/api/switcher/tenants", async (req, res) => {
+    try {
+      const email = sessionEmailFromRequest(req);
+      if (!email) return res.status(401).json({ error: "unauthorized" });
+      if (!process.env.SSO_SHARED_SECRET) return res.status(500).json({ error: "sso-not-configured" });
+      const list = await portalBusinessesFor(email);
+      if (!list) return res.status(502).json({ error: "portal-unavailable" });
+      const session = getSession(String(req.headers.authorization || "").substring(7));
+      res.json({ tenants: list, current: session?.tenantId ? String(session.tenantId) : null });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/switcher/tenant", async (req, res) => {
+    try {
+      const email = sessionEmailFromRequest(req);
+      if (!email) return res.status(401).json({ error: "unauthorized" });
+      const tenantId = Number(req.body?.portalTenantId);
+      if (!tenantId) return res.status(400).json({ error: "missing-tenant" });
+      if (!process.env.SSO_SHARED_SECRET) return res.status(500).json({ error: "sso-not-configured" });
+      const { ok, status, data } = await callPortalSso("token-for", email, { moduleKey: "BOTApp", tenantId });
+      if (!ok) return res.status(status === 403 ? 403 : 502).json({ error: data?.error || "switch-failed" });
+      res.json({ ssoToken: data.ssoToken });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // The help assistant ("העוזר", src/components/HelpWidget.tsx — the same component in every
   // SmartEsek system): it explains how to use the systems. The brain is the CRM's /api/help
   // (crm/server/helpBot.ts), told the question comes from BotApp so "show me" points at this
