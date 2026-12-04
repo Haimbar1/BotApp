@@ -8544,6 +8544,19 @@ ${videos || "(לא הוגדר)"}
                           <div className="flex items-center gap-2 w-full sm:w-auto">
                             <button
                               type="button"
+                              onClick={copyFullPrompt}
+                              title="העתק את כל הפרומפט של הסוכן (כל 12 הבלוקים) ללוח"
+                              className={`shrink-0 px-4 py-2.5 rounded-xl text-[10.5px] font-black transition duration-150 cursor-pointer flex items-center justify-center gap-1.5 border shadow ${
+                                fullPromptCopied
+                                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                                  : "bg-[#141822] hover:bg-[#1E2433] text-slate-200 border-slate-700"
+                              }`}
+                            >
+                              {fullPromptCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{fullPromptCopied ? "הועתק!" : "📋 העתק את כל הפרומפט"}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 handlePromptPartChange(sec.key as any, resolvedStarter);
                               }}
