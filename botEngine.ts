@@ -1872,6 +1872,18 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
         note: "זה סניף מלא ברשת. לענות לפי המידע כאן (כתובת, שעות), לא לפי הסניף שלנו; קישורים לא מקריאים — להציע לשלוח בוואטסאפ.",
       };
     }
+    case "transfer_to_branch": {
+      // The caller wants their exam / matter handled at another branch (Haim, 2026-12-05 — asked נועה to move
+      // the appointment to פרדס חנה): the customer's card moves there, that branch's staff are alerted and get
+      // a task to call back — the CRM's transfer_branch, the same as the WhatsApp bot's tool.
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      const reason = String(args?.reason || "").trim().slice(0, 300);
+      if (!branch || !reason) return { ok: false, say_instead: "לאיזה סניף להעביר?" };
+      if (!phone) return { ok: false, say_instead: "נציג יחזור אליך בהקדם ויעביר את הפרטים לסניף" };
+      const res = await crm({ action: "transfer_branch", via: "voice", phone, branch, reason });
+      if (!res?.ok) return { ok: false, branches: res?.branches, say_instead: "נציג יחזור אליך בהקדם ויעביר את הפרטים לסניף" };
+      return { ok: true, branch: res.branch, say: `הפרטים הועברו לסניף ${res.branch}, ונציג משם יחזור אליך לתאם את התור.` };
+    }
     case "free_slots": {
       const today = israelNow().date;
       const asked = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.day || "")) ? String(args.day) : "";
