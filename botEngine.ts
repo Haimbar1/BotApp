@@ -107,6 +107,34 @@ const addDays = (date: string, n: number) => {
   return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10);
 };
 
+// A day the voice agent's tool received, in any form it may send: YYYY-MM-DD, "היום" / "מחר" / "מחרתיים",
+// "יום רביעי" (the next one; "היום" when it is that day and said so), "5/12" or "5.12". "" = none / unreadable.
+export function parseDayArg(raw: unknown, today: string): string {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (/^(היום|today)$/i.test(s)) return today;
+  if (/^(מחרתיים)$/.test(s)) return addDays(today, 2);
+  if (/^(מחר|tomorrow)$/i.test(s)) return addDays(today, 1);
+  const dm = s.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/);
+  if (dm) {
+    const [d, m] = [Number(dm[1]), Number(dm[2])];
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+      let y = Number(today.slice(0, 4));
+      let date = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (date < today) date = `${++y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      return date;
+    }
+  }
+  const name = s.replace(/^ביום\s+|^יום\s+|^ב/, "");
+  const idx = DAY_NAMES.findIndex((n) => name === n || name === `יום ${n}`);
+  if (idx >= 0) {
+    const ahead = (idx - weekdayOf(today) + 7) % 7;
+    return addDays(today, ahead === 0 ? 7 : ahead);
+  }
+  return "";
+}
+
 const toMinutes = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return h * 60 + (m || 0);
@@ -1584,11 +1612,13 @@ export const VOICE_PURPOSES: VoicePurpose[] = ["new_lead", "confirm", "general"]
 // How to speak to someone whose gender isn't known — also added to the end of the agent's own prompt
 // in new-lead calls (with the hours)
 export const VOICE_SPEECH_SECTION = [
-  "# פנייה ללקוח בלי מגדר (גובר על כל ניסוח אחר)",
-  "לא יודעים אם מדברים עם גבר או עם אישה — מנסחים כך שמתאים לשניהם, ולא מנחשים לפי השם או הקול:",
+  "# פנייה ללקוח — מגדר (גובר על כל ניסוח אחר)",
+  "- שם פרטי ברור של גבר ({{customer_name}} — למשל חיים, דוד, יוסי, אבי, משה, אלי, רפאל, דניאל, מיכאל, אורי) — פונים בלשון זכר בלבד, בלי שום פנייה בלשון נקבה. שם ברור של אישה (שרה, דנה, מיכל, רונית, נועה, חנה, ליאת, טלי, יעל) — בלשון נקבה. השם הוא לא הקול בטלפון: לא מחליפים מגדר לפי הקול.",
+  "- שם שאפשר לשני המינים (יובל, שקד, גל, ניצן, עדן, נועם, שחר, אור, ליאור), שם לא מוכר, או \"לקוח\" — לא יודעים. אז מנסחים בלי פנייה בכלל, ולא מנחשים. אם הלקוח אומר על עצמו משהו שחושף מגדר — ממשיכים לפי זה.",
+  "- גם כשהשם ברור — עדיף לדבר כמה שפחות בגוף שני:",
   "- \"תודה רבה\" — לא \"תודה רבה לך\". \"בשמחה\", \"מעולה\", \"נשמח לראות בסניף\".",
-  "- שאלות בלי פנייה: \"מתאים?\", \"נוח?\", \"אפשר להגיע ביום רביעי?\", \"מה עוד אפשר לעזור?\" — לא \"מתאים לך?\", \"אתה יכול?\", \"את מגיעה?\".",
-  "- בלי \"אתה\" / \"את\" ובלי מילים שמשתנות לפי מגדר (מגיע/מגיעה, בטוח/בטוחה, יכול/יכולה, תגיע/תגיעי). במקומן: \"ההגעה מתאימה?\", \"אפשר לסמן שמגיעים?\", \"יהיה אפשר להגיע?\".",
+  "- שאלות בלי פנייה: \"מתי נוח?\", \"איזה יום נוח?\", \"באיזו שעה נוח?\", \"מתאים?\", \"אפשר להגיע ביום רביעי?\", \"מה עוד אפשר לעזור?\" — לא \"מתי טוב לך?\", \"מתאים לך?\", \"אתה יכול?\", \"את מגיעה?\".",
+  "- בלי \"אתה\" / \"את\" / \"לך\" / \"שלך\" / \"אליך\" / \"איתך\" ובלי מילים שמשתנות לפי מגדר (מגיע/מגיעה, בטוח/בטוחה, יכול/יכולה, תגיע/תגיעי). במקומן: \"ההגעה מתאימה?\", \"אפשר לסמן שמגיעים?\", \"יהיה אפשר להגיע?\", \"נחזור אליכם\" / \"נחזור בהקדם\".",
   "- על עצמנו מדברים ברבים: \"אנחנו\", \"נשמח\", \"רשמנו\", \"נחזור\".",
   "",
   "# דיבור טבעי בעברית בלבד (גובר על כל השאר)",
@@ -1644,9 +1674,10 @@ export function voiceAppointmentTools(withTools: boolean): string {
         "(הכלים פנימיים — ללקוח לא מזכירים אותם, רק \"רגע, בודקים ביומן\".)",
         "- מועד אחר — פשוט וקצר, בלי להתברבר:",
         "  1. לשאול איזה יום נוח, ולבדוק עם free_slots (day = היום שנאמר; בלי יום — הימים הקרובים).",
-        "  2. להגיד את הטווח הפנוי (free) כמו שהוא — למשל \"ביום רביעי פנוי בין שתים עשרה לארבע, באיזו שעה נוח?\". לא להציע שעות בודדות ולא להקריא רשימות.",
-        "  3. הלקוח אומר שעה — free_slots שוב עם day ועם around = השעה שאמר (HH:MM), ולשאול במשפט אחד את ה-nearest.ask (\"ביום רביעי בשתיים — מתאים?\").",
-        "  4. \"כן\" — move_appointment עם start = nearest.slot_code. רק אחרי שהכלי אישר (ok) — להגיד את ה-say שחזר. הכלי לא אישר — לא להגיד שהועבר, ולהציע את הטווח הפנוי שוב.",
+        "  2. להגיד את הטווח הפנוי (free) כמו שהוא — למשל \"ביום רביעי פנוי בין שתים עשרה לארבע, באיזו שעה נוח?\". לא להציע שעות בודדות ולא להקריא רשימות. את הטווחים אומרים פעם אחת בלבד.",
+        "  3. הלקוח אומר שעה — זה סוף שלב 2: לא חוזרים על הטווחים ולא אומרים שוב \"רגע\" עם אותה רשימה. free_slots עם day (היום שדובר עליו) ועם around = השעה שאמר (HH:MM) — בדיוק השעה שנאמרה, בלי עיגול. ולשאול במשפט אחד את ה-nearest.ask (\"ביום רביעי בשתיים וחצי — מתאים?\").",
+        "  4. \"כן\" — move_appointment עם start = nearest.slot_code בדיוק כפי שחזר (לא לחשב שעה בעצמם), ו-said_time = השעה שהלקוח אמר עליה \"כן\" (HH:MM). רק אחרי שהכלי אישר (ok) — להגיד את ה-say שחזר, כמו שהוא. הכלי לא אישר — לא להגיד שהועבר.",
+        "  5. nearest.exact הוא false — השעה שנאמרה לא פנויה, וה-nearest הוא השעה הקרובה: לומר זאת במפורש (\"בשתיים וחצי אין, יש בשתיים ועשרים — מתאים?\"), ולא לקבוע בלי \"כן\".",
         "- לא יגיעו בכלל: לשאול פעם אחת אם להעביר למועד אחר. לא — לשאול \"לבטל את התור?\", ורק אחרי \"כן\" מפורש — cancel_appointment. להודות ולסיים.",
         "- אסור להמציא מועד פנוי, ואסור להגיד שהתור הועבר או בוטל לפני שהכלי אישר. כלי מחזיר say_instead — אומרים את זה במילים טבעיות.",
         "- לא קובעים תור חדש בנוסף לקיים — רק מעבירים את הקיים.",
@@ -1904,7 +1935,9 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
     }
     case "free_slots": {
       const today = israelNow().date;
-      const asked = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.day || "")) ? String(args.day) : "";
+      // the model sometimes sends "יום רביעי" / "מחר" / "5/12" instead of YYYY-MM-DD — and an unreadable day
+      // became "the next days", so the customer's day was lost (Haim, 2026-12-05)
+      const asked = parseDayArg(args?.day, today);
       const from = asked && asked >= today ? asked : today;
       const days = asked ? 1 : 10;
       const r = await crm({ action: "busy", from, to: addDays(from, days - 1) });
@@ -1934,7 +1967,11 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       // "around": the time the customer said — that exact time when it fits in a free range, else the nearest slot
       let nearest: string | undefined;
       const around = /^\d{1,2}:\d{2}$/.test(String(args?.around || "")) ? String(args.around).padStart(5, "0") : "";
-      const aroundDay = asked || daysWithRoom[0];
+      // no day said: the first day where that exact time is free (not just the first day with any room)
+      const aroundDay =
+        asked ||
+        (around ? [...freeByDay.keys()].find((d) => freeByDay.get(d)!.some(([a, b]) => toMinutes(around) >= a && toMinutes(around) + len <= b)) : "") ||
+        daysWithRoom[0];
       if (around && aroundDay) {
         const t = toMinutes(around);
         if ((freeByDay.get(aroundDay) || []).some(([a, b]) => t >= a && t + len <= b)) nearest = `${aroundDay}T${around}`;
@@ -1963,7 +2000,9 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       // what to say is ready in Hebrew words; slot_code is only for move_appointment — never said
       return {
         ok: true,
-        how_to_say: "להגיד ללקוח את הטווחים הפנויים (free) במילים, כמו שהם, ולתת לבחור שעה. לא להקריא שעות בודדות, slot_code, ספרות או שמות כלים.",
+        how_to_say: nearest
+          ? "הלקוח כבר אמר שעה — לא להקריא שוב את הטווחים הפנויים. רק לשאול את nearest.ask, ואם nearest.exact הוא false להגיד שהשעה שנאמרה לא פנויה והקרובה היא זו. לא להקריא slot_code, ספרות או שמות כלים."
+          : "להגיד ללקוח את הטווחים הפנויים (free) במילים, כמו שהם, ולתת לבחור שעה. לא להקריא שעות בודדות, slot_code, ספרות או שמות כלים.",
         ...(closed ? { closed } : {}),
         free: daysWithRoom.map((d) => daySay(d, freeByDay.get(d)!)),
         ...(nearest
@@ -1975,6 +2014,17 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
     case "move_appointment": {
       const start = String(args?.start || "");
       if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start)) return { ok: false, say_instead: "רגע, נבדוק שוב את המועדים הפנויים", note: "בדיקת מועדים מחדש ואז להעביר עם slot_code בדיוק כפי שחזר" };
+      // The hour the customer said must be the hour booked (Haim, 2026-12-05 — he said 14:30, the exam was set
+      // for 14:20): the model passes what it heard in said_time; a different start is refused, not booked.
+      const said = /^\d{1,2}:\d{2}$/.test(String(args?.said_time || "")) ? String(args.said_time).padStart(5, "0") : "";
+      if (said && said !== start.slice(11, 16)) {
+        return {
+          ok: false,
+          say_instead: "רגע, נבדוק שוב את השעה",
+          reason: "time-mismatch",
+          note: `הלקוח אמר ${said} אבל start הוא ${start.slice(11, 16)}. לקרוא ל-free_slots עם around=${said}, ואם nearest.exact הוא false — להגיד ללקוח שהשעה לא פנויה ולשאול על ה-nearest. לא לקבוע שעה אחרת בלי שהלקוח אמר כן לשעה הזו.`,
+        };
+      }
       const exam = await theExam();
       // No exam on the calendar (Haim, 2026-12-02 — נועה told הילה דביר "booked Thursday 12:00" and nothing was
       // written: the agent has no booking tool, and this one answered "no exam"): the customer has no exam, so
