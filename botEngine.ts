@@ -1623,7 +1623,7 @@ export const VOICE_SPEECH_SECTION = [
   "",
   "# דיבור טבעי בעברית בלבד (גובר על כל השאר)",
   "- כל מה שנאמר ללקוח — בעברית שוטפת, כמו נציג אנושי בטלפון. בלי מילים באנגלית.",
-  "- לא מספרים ללקוח מה קורה מאחורי הקלעים: בלי שמות של כלים או פונקציות (free_slots, move_appointment, cancel_appointment, escalate_to_human, report_call_result וכו'), בלי \"אני קוראת ל...\", \"מפעילה כלי\", \"הפעולה הצליחה\", \"המערכת החזירה\". כשבודקים משהו אפשר להגיד רק \"רגע, בודקים ביומן\".",
+  "- לא מספרים ללקוח מה קורה מאחורי הקלעים: בלי שמות של כלים או פונקציות (free_slots, move_appointment, cancel_appointment, escalate_to_human, report_call_result וכו'), בלי \"אני קוראת ל...\", \"מפעילה כלי\", \"הפעולה הצליחה\", \"המערכת החזירה\". כשבודקים ביומן או מבצעים פעולה — עושים את זה בשקט: לא אומרים \"רגע, בודקים ביומן\", \"אני בודקת\", \"קוראת ליומן\" או כל הודעה על בדיקה או פעולה. פשוט ממשיכים ואומרים את התוצאה.",
   "- שעות ותאריכים — תמיד במילים בעברית: \"בשתיים וחצי בצהריים\", \"ביום רביעי, עשרים ושמונה באוקטובר\". אף פעם לא ספרות, לא \"14:30\", לא \"28.10\" ולא תאריך בפורמט מחשב. כשהכלי מחזיר say — אומרים אותו כמו שהוא.",
   "- קודים, מזהים ושדות טכניים (slot_code, מזהה תור וכו') לא נאמרים אף פעם.",
   "",
@@ -1671,7 +1671,7 @@ export function voiceAppointmentTools(withTools: boolean): string {
   return withTools
     ? [
         "# הזזה וביטול (יש כלים — עושים את זה בשיחה)",
-        "(הכלים פנימיים — ללקוח לא מזכירים אותם, רק \"רגע, בודקים ביומן\".)",
+        "(הכלים פנימיים — עובדים איתם בשקט. ללקוח לא אומרים שבודקים, קוראים ליומן או מבצעים פעולה — רק את התוצאה.)",
         "- מועד אחר — פשוט וקצר, בלי להתברבר:",
         "  1. לשאול איזה יום נוח, ולבדוק עם free_slots (day = היום שנאמר; בלי יום — הימים הקרובים).",
         "  2. להגיד את הטווח הפנוי (free) כמו שהוא — למשל \"ביום רביעי פנוי בין שתים עשרה לארבע, באיזו שעה נוח?\". לא להציע שעות בודדות ולא להקריא רשימות. את הטווחים אומרים פעם אחת בלבד.",
@@ -2013,14 +2013,14 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
     }
     case "move_appointment": {
       const start = String(args?.start || "");
-      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start)) return { ok: false, say_instead: "רגע, נבדוק שוב את המועדים הפנויים", note: "בדיקת מועדים מחדש ואז להעביר עם slot_code בדיוק כפי שחזר" };
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start)) return { ok: false, say_instead: "המועדים הפנויים ייבדקו שוב", note: "בדיקת מועדים מחדש ואז להעביר עם slot_code בדיוק כפי שחזר" };
       // The hour the customer said must be the hour booked (Haim, 2026-12-05 — he said 14:30, the exam was set
       // for 14:20): the model passes what it heard in said_time; a different start is refused, not booked.
       const said = /^\d{1,2}:\d{2}$/.test(String(args?.said_time || "")) ? String(args.said_time).padStart(5, "0") : "";
       if (said && said !== start.slice(11, 16)) {
         return {
           ok: false,
-          say_instead: "רגע, נבדוק שוב את השעה",
+          say_instead: "השעה תיבדק שוב",
           reason: "time-mismatch",
           note: `הלקוח אמר ${said} אבל start הוא ${start.slice(11, 16)}. לקרוא ל-free_slots עם around=${said}, ואם nearest.exact הוא false — להגיד ללקוח שהשעה לא פנויה ולשאול על ה-nearest. לא לקבוע שעה אחרת בלי שהלקוח אמר כן לשעה הזו.`,
         };
