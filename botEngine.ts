@@ -1842,7 +1842,7 @@ function reportHoursMismatch(crm: CrmCaller, phone: string, day: string, hours: 
   crm({ action: "note", via: "voice", phone, title: "🐞 תקלה בבוט — שעות קבלה לא תואמות ליומן", text, important: true }).catch(() => {});
 }
 
-export async function voiceTool(name: string, args: any, brain: BotBrain, crm: CrmCaller): Promise<any> {
+export async function voiceTool(name: string, args: any, brain: BotBrain, crm: CrmCaller, branchLookup?: (name: string) => Promise<any>): Promise<any> {
   const phone = normalizeIsraeliPhone(args?.phone);
   const hoursFor = (d: string) => dayHours(brain, d).hours;
   // the exam the call is about (the CRM's {{exam_id}}), else the customer's next one
@@ -1855,6 +1855,23 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
     return (wanted && list.find((x) => x.id === wanted)) || list[0];
   };
   switch (name) {
+    case "branch_info": {
+      // Another branch of the network (Haim, 2026-12-05 — the voice bot told a caller there is no פרדס חנה
+      // branch): that branch's address / hours / events / knowledge, as text fit for the phone.
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      if (!branch) return { ok: false, say_instead: "לאיזה סניף התכוונת?" };
+      if (!branchLookup) return { ok: false, say_instead: "נציג יחזור אליך עם הפרטים על הסניף" };
+      const r = await branchLookup(branch);
+      if (!r?.ok) return { ok: false, branches: r?.branches, say_instead: r?.error || "נציג יחזור אליך עם הפרטים על הסניף" };
+      return {
+        ok: true,
+        branch: r.branch,
+        hours_and_events: r.hours_and_events ? forVoice(r.hours_and_events) : undefined,
+        qa: r.qa ? forVoice(r.qa) : undefined,
+        knowledge: r.knowledge ? forVoice(withoutEventDates(r.knowledge)) : undefined,
+        note: "זה סניף מלא ברשת. לענות לפי המידע כאן (כתובת, שעות), לא לפי הסניף שלנו; קישורים לא מקריאים — להציע לשלוח בוואטסאפ.",
+      };
+    }
     case "free_slots": {
       const today = israelNow().date;
       const asked = /^\d{4}-\d{2}-\d{2}$/.test(String(args?.day || "")) ? String(args.day) : "";

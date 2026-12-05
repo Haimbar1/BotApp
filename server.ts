@@ -4608,7 +4608,7 @@ export async function createApp() {
     const crm = found ? crmFor(found.agent) : null;
     if (!found || !crm) return res.json({ ok: false, say_instead: "הצוות יחזור בהקדם לתאם" });
     try {
-      const out = await voiceTool(String(req.params.tool), req.body || {}, found.brain, crm);
+      const out = await voiceTool(String(req.params.tool), req.body || {}, found.brain, crm, branchFor(found.agent));
       console.log(`[voice tools] ${business} ${req.params.tool}:`, JSON.stringify(out).slice(0, 300));
       res.json(out);
     } catch (e: any) {
