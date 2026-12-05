@@ -4570,14 +4570,23 @@ export async function createApp() {
     if (!found) return res.status(404).json({ error: "no-bot", message: "לעסק הזה אין בוט ב-BotApp" });
     const { agent, brain } = found;
     const [lessons, brainText] = await Promise.all([listLessons(agent.id), brainTextFor(agent)]);
+    // The network's other branches (Haim, 2026-12-05 — the אמירים voice bot said there is no פרדס חנה branch;
+    // any branch, including ones added later — שלומי soon): from the CRM's list, so no business needs a note.
+    const crm = crmFor(agent);
+    const names: string[] = crm
+      ? ((await crm({ action: "branches" }).catch(() => null))?.branches || []).map((b: any) => String(b?.name || "").trim()).filter(Boolean)
+      : [];
+    const branchesSection = names.length
+      ? `# סניפים נוספים ברשת\nיש לנו גם סניפים מלאים נוספים: ${names.join(", ")}. כשהלקוח שואל על סניף אחר, איפה הוא, מתי פתוח שם או רוצה לקבוע שם — קוראים לכלי branch_info עם שם הסניף ועונים לפי מה שחזר. לא אומרים שאין סניף או שאין שם פעילות בלי לבדוק עם הכלי.`
+      : "";
     res.json({
       agentId: agent.id,
       botName: agent.name || "",
-      prompt: voicePrompt(agent, brain, lessons, brainText, purpose, !!req.body?.withTools),
+      prompt: [voicePrompt(agent, brain, lessons, brainText, purpose, !!req.body?.withTools), branchesSection].filter(Boolean).join("\n\n"),
       firstMessage: voiceFirstMessage(agent, purpose),
       // added at the end of an agent's own prompt (the CRM's new-lead calls keep the ElevenLabs prompt):
       // speaking without gender + the hours and each day's last appointment
-      hoursSection: `${VOICE_SPEECH_SECTION}\n\n${voiceHoursSection(brain)}`,
+      hoursSection: [`${VOICE_SPEECH_SECTION}\n\n${voiceHoursSection(brain)}`, branchesSection].filter(Boolean).join("\n\n"),
     });
   });
 
