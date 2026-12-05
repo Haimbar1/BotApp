@@ -1842,7 +1842,7 @@ function reportHoursMismatch(crm: CrmCaller, phone: string, day: string, hours: 
   crm({ action: "note", via: "voice", phone, title: "🐞 תקלה בבוט — שעות קבלה לא תואמות ליומן", text, important: true }).catch(() => {});
 }
 
-export async function voiceTool(name: string, args: any, brain: BotBrain, crm: CrmCaller, branchLookup?: (name: string) => Promise<any>): Promise<any> {
+export async function voiceTool(name: string, args: any, brain: BotBrain, crm: CrmCaller, branchLookup?: (name: string) => Promise<any>, branchBooking?: (name: string) => Promise<any>): Promise<any> {
   const phone = normalizeIsraeliPhone(args?.phone);
   const hoursFor = (d: string) => dayHours(brain, d).hours;
   // the exam the call is about (the CRM's {{exam_id}}), else the customer's next one
@@ -1871,6 +1871,24 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
         knowledge: r.knowledge ? forVoice(withoutEventDates(r.knowledge)) : undefined,
         note: "זה סניף מלא ברשת. לענות לפי המידע כאן (כתובת, שעות), לא לפי הסניף שלנו; קישורים לא מקריאים — להציע לשלוח בוואטסאפ.",
       };
+    }
+    case "branch_free_slots":
+    case "branch_book": {
+      // Free times / a booking in ANOTHER branch's calendar (Haim, 2026-12-05 — "I want her to book at the relevant
+      // branch, not transfer"): that branch's booking hours and calendar, the same checks as at our own branch.
+      // The booking is on the customer's phone; the branch's CRM makes their card and sends the confirmation.
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      if (!branch) return { ok: false, say_instead: "באיזה סניף?" };
+      const fallback = { ok: false, say_instead: "נציג יחזור אליך בהקדם לתאם את התור בסניף" };
+      if (!branchBooking) return fallback;
+      const target = await branchBooking(branch);
+      if (!target?.ok) return { ...fallback, branches: target?.branches, reason: target?.error };
+      if (name === "branch_free_slots") return { ...(await voiceTool("free_slots", args, target.brain, target.crm)), branch: target.name };
+      // the name: the one our own card holds (the branch may not know them yet)
+      const card = phone ? await crm({ action: "customer", phone }).catch(() => null) : null;
+      const customer_name = String(args?.customer_name || card?.name || card?.lead?.name || "").trim();
+      const out = await voiceTool("move_appointment", { ...args, customer_name }, target.brain, target.crm);
+      return { ...out, branch: target.name };
     }
     case "transfer_to_branch": {
       // The caller wants their exam / matter handled at another branch (Haim, 2026-12-05 — asked נועה to move
@@ -1986,7 +2004,7 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
         };
       }
       if (!exam) {
-        const rawName = String(customerCard?.name || customerCard?.lead?.name || "").trim();
+        const rawName = String(customerCard?.name || customerCard?.lead?.name || args?.customer_name || "").trim();
         const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: brain.booking.slotMinutes });
         if (!booked || booked.ok === false) return { ok: false, say_instead: "לא הצלחנו לרשום את התור ביומן — הצוות יחזור לתאם", reason: "book-failed" };
         return { ok: true, say: `התור נקבע ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };

@@ -3412,7 +3412,8 @@ export async function createApp() {
   // Another branch of the business's network, with its own bot's knowledge (Haim, 2026-11-30 — a customer asked the
   // אמירים bot about פרדס חנה and was told it only holds events; it's a full branch with its own bot, hours and
   // calendar link). The CRM lists the network's other branches; each one's bot is found by its portal business.
-  function branchFor(agent: any): ((name: string) => Promise<any>) | undefined {
+  // raw = the voice tools' view: { ok, name, brain, crm } of the branch (its booking hours and calendar), to book there
+  function branchFor(agent: any, raw = false): ((name: string) => Promise<any>) | undefined {
     const crm = crmFor(agent);
     if (!crm) return undefined;
     const norm = (x: string) => String(x || "").replace(/[\u0591-\u05C7"'`׳״\-–_.,()]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
@@ -3427,6 +3428,11 @@ export async function createApp() {
       if (hits.length !== 1) return { ok: false, branches: list.map((b) => b.name), error: hits.length ? "כמה סניפים מתאימים — שאל את הלקוח איזה" : "לא נמצא סניף בשם הזה" };
       const b = hits[0];
       const found = b.portalTenantId ? await businessBot(String(b.portalTenantId)) : null;
+      if (raw) {
+        const otherCrm = found ? crmFor(found.agent) : null;
+        if (!found || !otherCrm || found.brain?.booking?.enabled === false) return { ok: false, error: `אין לנו קביעת תורים אוטומטית בסניף ${b.name}` };
+        return { ok: true, name: b.name, brain: found.brain, crm: otherCrm };
+      }
       if (!found) return { ok: true, branch: b.name, note: "אין לסניף הזה בוט עם מידע ב-BotApp — אם הלקוח רוצה פרטים, העבר לסניף עם transfer_to_branch." };
       const { agent: other, brain } = found;
       const text = (await brainTextFor(other)).slice(0, 9000);
@@ -4617,7 +4623,7 @@ export async function createApp() {
     const crm = found ? crmFor(found.agent) : null;
     if (!found || !crm) return res.json({ ok: false, say_instead: "הצוות יחזור בהקדם לתאם" });
     try {
-      const out = await voiceTool(String(req.params.tool), req.body || {}, found.brain, crm, branchFor(found.agent));
+      const out = await voiceTool(String(req.params.tool), req.body || {}, found.brain, crm, branchFor(found.agent), branchFor(found.agent, true));
       console.log(`[voice tools] ${business} ${req.params.tool}:`, JSON.stringify(out).slice(0, 300));
       res.json(out);
     } catch (e: any) {
