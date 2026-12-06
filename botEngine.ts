@@ -745,6 +745,8 @@ const TOOLS = [
         for_other_person: { type: "boolean", description: "התור לאדם אחר ולא ללקוח שכותב" },
         person_phone: { type: "string", description: "הנייד של האדם האחר" },
         no_own_phone: { type: "boolean", description: "לאדם האחר אין נייד משלו — נרשם על המספר של הלקוח" },
+        replace_exam_id: { type: "string", description: "לאדם האחר כבר יש תור (exam_id שהכלי החזיר) והלקוח רוצה להזיז אותו — התור הקיים מוזז למועד החדש במקום לקבוע תור נוסף" },
+        keep_existing: { type: "boolean", description: "לאדם האחר כבר יש תור, והלקוח אישר שהתור הקיים נשאר ורוצים תור נוסף" },
       },
       required: ["start", "customer_name"],
     },
@@ -1150,6 +1152,28 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         st.bookAsked = true;
         return { ok: false, error: "המועד הזה כבר לא פנוי — הצע מועדים אחרים" };
       }
+      // Haim, 2026-12-06: תמר's husband had booked her AND רחל אפרת for Wednesday; she asked to move to
+      // Thursday, the bot moved hers but booked a NEW exam for רחל — Wednesday's stayed on the calendar.
+      // Someone who already has an upcoming exam gets it moved (or the customer says to keep it), never a double.
+      let replaceExamId = "";
+      let replacedWas = "";
+      if (other && bookPhone !== st.phone) {
+        const card = await readCustomer(deps, bookPhone);
+        const theirs = ((card?.upcomingExams || []) as { id: string; start: string }[]).filter((x) => String(x.start || "").slice(0, 16) !== start);
+        if (theirs.length && !args?.keep_existing) {
+          const chosen = theirs.find((x) => String(x.id) === String(args?.replace_exam_id || ""));
+          if (chosen) {
+            replaceExamId = String(chosen.id);
+            replacedWas = chosen.start;
+          } else {
+            st.bookAsked = true;
+            return {
+              ok: false,
+              error: `ל${String(args?.customer_name).trim()} כבר יש תור ביומן: ${theirs.map((x) => `${showSlot(x.start)} (exam_id: ${x.id})`).join(", ")}. עוד לא נקבע כלום. אם הלקוח ביקש להזיז / לדחות (למשל "לא יכולות ביום רביעי") — זה אותו תור: נסח את שאלת האישור כהעברה ("להעביר את התור של ${String(args?.customer_name).trim()} מ-… ל-…?") וקרא שוב עם אותו מועד ו-replace_exam_id. אם לא ברור — שאל אם להזיז את התור הקיים או לקבוע תור נוסף (ואז keep_existing=true).`,
+            };
+          }
+        }
+      }
       const examId = String(args?.exam_id || "");
       const key = name === "book_appointment" ? `book|${start}` : `move|${examId}|${start}`;
       const was = st.customer?.upcomingExams?.find((x: any) => String(x.id) === examId)?.start;
@@ -1167,6 +1191,15 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       );
       if (ask) return ask;
       if (test) return { ok: true, test: true, start, show: showSlot(start), note: "שיחת בדיקה — התור לא נרשם ביומן באמת" };
+      if (name === "book_appointment" && replaceExamId) {
+        const res = await deps.crm({ action: "move", via: input.channel, phone: bookPhone, examId: replaceExamId, start });
+        const who = String(args.customer_name).trim();
+        if (st.phone && st.phone !== bookPhone) {
+          await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} התור של ${who} (${bookPhone.replace(/^972/, "0")}) הוזז ${replacedWas ? `מ-${showSlot(replacedWas)} ` : ""}ל-${showSlot(start)}.` }).catch(() => {});
+        }
+        st.booked.push(start);
+        return { ok: true, moved_existing: true, for: who, from: res?.previousStart ? showSlot(res.previousStart) : replacedWas ? showSlot(replacedWas) : undefined, to: showSlot(start), note: "התור הקיים שלו הוזז — לא נוצר תור נוסף, והתור הישן בוטל." };
+      }
       if (name === "book_appointment") {
         const bookName = other ? String(args.customer_name).trim() : bookingName(args?.customer_name, st);
         let res: any;
