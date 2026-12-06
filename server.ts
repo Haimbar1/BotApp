@@ -27,7 +27,7 @@ import {
 } from "./storage.js";
 import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForVaultPhone, agentsBorrowingPhone, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
-import { runBotTurn, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
+import { runBotTurn, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
 import { switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
@@ -3919,6 +3919,56 @@ export async function createApp() {
       postJson(`${WA_SYSTEM_URL}/api/webhook`, { type: "bot_reply", phone: to, text, phoneNumberId: sender!.phoneNumberId, ...(messageId ? { messageId } : {}), decided: true })
         .catch((e) => console.warn("[marketing notify] reporting to WhastAppSystem failed:", e?.message))));
     res.json({ success: true, sent: sent.length });
+  });
+
+  // A daily reminder to the staff about requests for a person nobody handled (Haim, 2026-12-06): every
+  // handoff note not marked done that has waited 6 *working* hours (the business's reception hours), one
+  // message per business, a line per customer (name · phone — the reason in short), every day until all
+  // are handled. Vercel's cron calls it (vercel.json) with `Authorization: Bearer $CRON_SECRET`. The staff
+  // get it through the same alert as a handoff (WhastAppSystem's handoff alert → their WhatsApp).
+  app.all("/api/cron/pending-handoffs", async (req: any, res: any) => {
+    const secret = String(process.env.CRON_SECRET || "");
+    if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ success: false, error: "unauthorized" });
+    try {
+      const now = new Date().toISOString();
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
+      const byTenant = new Map<string, any[]>();
+      for (const a of readAgents()) {
+        if (isStopped(a) || !a.botId) continue;
+        const t = String(agentTenant(a) ?? "");
+        byTenant.set(t, [...(byTenant.get(t) || []), a]);
+      }
+      const report: Record<string, number> = {};
+      for (const [tenant, agents] of byTenant) {
+        const rows = new Map<string, { at: string; name: string; phone: string; why: string }>();
+        for (const agent of agents) {
+          const brain = await getBrain(String(agent.id));
+          if (!dayHours(brain, today).hours) continue; // closed today — the next working day
+          for (const n of await listNotes(String(agent.botId), 300)) {
+            if (n.kind !== "handoff" || n.doneAt) continue;
+            if (Date.now() - new Date(n.createdAt).getTime() > 30 * 864e5) continue;
+            if (workingMinutesBetween(brain, n.createdAt, now) < 360) continue;
+            const key = n.phone || n.sessionId;
+            const why = String(n.text || "").replace(/^[^\p{L}\p{N}]+/u, "").replace(/\s+/g, " ").trim().slice(0, 90);
+            const old = rows.get(key);
+            if (!old || n.createdAt < old.at) rows.set(key, { at: n.createdAt, name: String(n.name || "").trim() || "ללא שם", phone: String(n.phone || "").trim() || "ללא טלפון", why });
+          }
+        }
+        if (!rows.size) continue;
+        if (!(await claimWaMessage(`pending_handoffs_${tenant}_${today}`))) continue; // once a day
+        const list = [...rows.values()].sort((a, b) => a.at.localeCompare(b.at));
+        const text = `📋 ${list.length} בקשות לדבר עם נציג שעדיין לא טופלו (מעל 6 שעות עבודה):\n` + list.map((r) => `• ${r.name} · ${r.phone} — ${r.why}`).join("\n") + "\n\nסמנו כמטופל במסך \"לוג שיחות\" כדי להפסיק את התזכורת.";
+        await reportToWsys(agents[0], {
+          type: "web_bot_message", session_id: "pending-handoffs", direction: "outgoing", text, name: "📋 בקשות פתוחות לנציג",
+          at: now, decided: true, handoff: true, handoffNote: text,
+        });
+        report[tenant || "-"] = list.length;
+      }
+      res.json({ success: true, sent: report });
+    } catch (e: any) {
+      console.error("[cron] pending handoffs failed:", e?.message || e);
+      res.status(500).json({ success: false, error: e?.message || "failed" });
+    }
   });
 
   app.post("/api/webhooks/whatsapp", async (req: any, res: any) => {

@@ -279,6 +279,28 @@ export function dayHours(brain: Pick<BotBrain, "booking" | "events" | "closedOnH
   return { hours: brain.booking.hours[String(weekdayOf(date))] || "" };
 }
 
+// Working minutes (the business's reception hours, `dayHours`: events / holidays included) between two
+// moments — for "a request that waited 6 working hours" (Haim, 2026-12-06).
+export function workingMinutesBetween(brain: Pick<BotBrain, "booking" | "events" | "closedOnHolidays">, fromIso: string, toIso: string): number {
+  const from = new Date(fromIso).getTime();
+  const to = new Date(toIso).getTime();
+  if (!(to > from)) return 0;
+  const clock = (t: number) => {
+    const p: Record<string, string> = {};
+    new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(t)).forEach((x) => (p[x.type] = x.value));
+    return (Number(p.hour) % 24) * 60 + Number(p.minute);
+  };
+  const startDate = israelDateOf(new Date(from).toISOString());
+  const endDate = israelDateOf(new Date(to).toISOString());
+  let total = 0;
+  for (let date = startDate, guard = 0; date <= endDate && guard < 400; date = addDays(date, 1), guard++) {
+    const lo = date === startDate ? clock(from) : 0;
+    const hi = date === endDate ? clock(to) : 24 * 60;
+    for (const [a, b] of ranges(dayHours(brain, date).hours)) total += Math.max(0, Math.min(b, hi) - Math.max(a, lo));
+  }
+  return total;
+}
+
 export function freeSlots(
   booking: BookingHours,
   busy: { start: string; end: string }[],
