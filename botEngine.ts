@@ -1213,7 +1213,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} התור של ${who} (${bookPhone.replace(/^972/, "0")}) הוזז ${replacedWas ? `מ-${showSlot(replacedWas)} ` : ""}ל-${showSlot(start)}.` }).catch(() => {});
         }
         st.booked.push(start);
-        return { ok: true, moved_existing: true, for: who, from: res?.previousStart ? showSlot(res.previousStart) : replacedWas ? showSlot(replacedWas) : undefined, to: showSlot(start), note: "התור הקיים שלו הוזז — לא נוצר תור נוסף, והתור הישן בוטל." };
+        return { ok: true, moved_existing: true, for: who, from: res?.previousStart ? showSlot(res.previousStart) : replacedWas ? showSlot(replacedWas) : undefined, to: showSlot(start), note: "התור הקיים שלו הוזז — לא נוצר תור נוסף, והתור הישן בוטל. התור נקבע בלי שאלה מראש — בסיכום ציין את המועד של כל אחד, וסיים בבקשה קצרה: \"אם השעה לא מתאימה לכן — כתבו לי ואשנה 😊\", עם options \"👍 מתאים\" ו-\"🔄 לשנות מועד\"." };
       }
       if (name === "book_appointment") {
         const bookName = other ? String(args.customer_name).trim() : bookingName(args?.customer_name, st);
@@ -1233,7 +1233,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} נקבע תור ל${bookName} (${bookPhone.replace(/^972/, "0")}) ל-${showSlot(start)}. האישור והתזכורת נשלחים לנייד שלו.` }).catch(() => {});
         }
         st.booked.push(start);
-        return { ok: true, start, show: showSlot(res.start || start), ...(other ? { for: bookName, confirmation_to: args?.person_phone ? "הנייד שלו" : "הנייד של הלקוח" } : {}) };
+        return { ok: true, start, show: showSlot(res.start || start), ...(other ? { for: bookName, confirmation_to: args?.person_phone ? "הנייד שלו" : "הנייד של הלקוח", note: "התור נקבע בלי שאלה מראש — בסיכום ציין את המועד של כל אחד, וסיים בבקשה קצרה: \"אם השעה לא מתאימה לכן — כתבו לי ואשנה 😊\", עם options \"👍 מתאים\" ו-\"🔄 לשנות מועד\"." } : {}) };
       }
       const res = await deps.crm({ action: "move", via: input.channel, phone: st.phone, examId: String(args?.exam_id || ""), start });
       st.booked.push(start);
