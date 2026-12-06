@@ -51,6 +51,11 @@ export interface TurnInput {
   fbContext?: { postText?: string };
   // a late answer to messages that got none (a fault — Haim, 2026-11-15): when the customer wrote (ISO)
   late?: { since: string };
+  // The staff asks the bot to carry on a chat now, without a new message from the customer (Haim, 2026-12-06 —
+  // שי's exam was at פרדס חנה though he meant אמירים; the bot should have booked him there). `note` = what the
+  // staff want it to do; `historyFrom` = read the chat of that session (a test run reads the real chat but
+  // is stored under its own session). The customer's message is not invented: nothing is stored for them.
+  resume?: { note?: string; historyFrom?: string };
   // the branch's forecast (weather.ts), read at the start of the turn when the owner turned it on
   weather?: WeatherDay[] | null;
 }
@@ -666,6 +671,9 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     eventsSection(input.brain, now.date),
     weatherSection(input.weather, bookingOn, String(input.brain?.weather?.city || "").trim()),
     comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn) : "",
+    input.resume
+      ? `\n# המשך שיחה ביוזמת הצוות\nהצוות ביקש ממך להמשיך את השיחה הזו עכשיו, בלי הודעה חדשה מהלקוח — ההודעה האחרונה בהיסטוריה היא מה שנאמר עד כה. קרא את השיחה והמשך מהנקודה שנעצרה: כתוב ללקוח הודעה אחת קצרה וטבעית שמתקדמת לפתרון (למשל הצעת מועדים או אישור תור שכבר קיים), בלי להתנצל ובלי לפתוח מחדש בברכה ארוכה. אם הלקוח אמר שהוא צריך / קבע בסניף אחר — בדוק מיד עם branch_free_slots (ואם כבר יש לו שם תור, אשר לו אותו) ואל תעביר לנציג. אל תקבע ואל תבטל כלום לפני שהלקוח אישר בשאלה שלך.${input.resume.note ? `\nהנחיה מהצוות: ${String(input.resume.note).slice(0, 500)}` : ""}`
+      : "",
     input.late
       ? `\n# תשובה באיחור\nהלקוח כתב ב-${showSlot(`${israelDateOf(input.late.since)}T${new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(input.late.since))}`)} ולא קיבל תשובה בגלל תקלה טכנית אצלנו. הודעת הלקוח למטה היא כל מה שכתב מאז. שורת התנצלות על העיכוב כבר נוספת מעל התשובה שלך — אל תתנצל שוב ואל תפתח בברכה ארוכה; ענה ישר עניינית על מה שכתב. אם ביקש משהו שתלוי בזמן (למשל תור להיום) — בדוק מחדש מה עוד אפשרי עכשיו.`
       : "",
@@ -718,7 +726,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     // Haim, 2026-11-30: a customer asked the אמירים bot about פרדס חנה and was told it's only for events
     comment
       ? ""
-      : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — תן את הקישור של אותו סניף. כשהלקוח אומר שהוא צריך / מעדיף / גר ליד סניף אחר, או שקבע שם (למשל \"אני מהצפון וקבעתי באמירים\", \"אני צריכה את אמירים, לא פרדס חנה\") — אל תסבך ואל תעביר לנציג: קרא ל-branch_free_slots עם שם הסניף (אם יש לו שם כבר תור — אשר לו אותו; אחרת הצע מועדים), ואחרי שבחר ואישר — branch_book (בשאלת האישור כתוב את שם הסניף). אם יש לו תור אצלנו שנקבע בטעות בסניף הלא נכון — אחרי שהתור החדש נקבע שאל אם לבטל אותו (cancel_appointment). רק אם הכלים מחזירים שאי אפשר לקבוע שם אוטומטית — transfer_to_branch (צריך מספר נייד — אם אין, בקש), והודע \"העברתי את הפנייה לסניף X, נציג משם יחזור אליך\". גם אם הלקוח מבקש שנציג מהסניף האחר יחזור אליו, או שאין לך תשובה — transfer_to_branch. אל תציע את זה מעצמך כשאתה יודע לענות.",
+      : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — תן את הקישור של אותו סניף. כשהלקוח אומר שהוא צריך / מעדיף / גר ליד סניף אחר, או שקבע שם (למשל \"אני מהצפון וקבעתי באמירים\", \"אני צריכה את אמירים, לא פרדס חנה\") — אל תסבך ואל תעביר לנציג: קרא ל-branch_free_slots עם שם הסניף (אם יש לו שם כבר תור — אשר לו אותו; אחרת הצע מועדים), ואחרי שבחר ואישר — branch_book (בשאלת האישור כתוב את שם הסניף). אם יש לו תור אצלנו שנקבע בטעות בסניף הלא נכון — אחרי שהתור החדש נקבע שאל אם לבטל אותו (cancel_appointment). כשלא ברור באיזה סניף הלקוח רוצה (או שהסניף שאליו פנה רחוק ממנו) — שאל ושים בכפתורים (options) סניף לכל כפתור, בצורה \"📅 לקבוע ב<שם הסניף>\" (הסניף שלנו ועוד הסניפים מהכלי); לחיצה על כפתור = בחירת הסניף, ואז branch_free_slots לאותו סניף (או get_available_slots לסניף שלנו). רק אם הכלים מחזירים שאי אפשר לקבוע שם אוטומטית — transfer_to_branch (צריך מספר נייד — אם אין, בקש), והודע \"העברתי את הפנייה לסניף X, נציג משם יחזור אליך\". גם אם הלקוח מבקש שנציג מהסניף האחר יחזור אליו, או שאין לך תשובה — transfer_to_branch. אל תציע את זה מעצמך כשאתה יודע לענות.",
     // Haim, 2026-11-08: a customer who decided not to come goes to "לא רלוונטי" with the reason
     comment
       ? ""
@@ -1367,7 +1375,8 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           const list = (card?.upcomingExams || []) as { id: string; start: string }[];
           if (list.length) theirExams = list.map((x) => ({ exam_id: x.id, show: showSlot(x.start) }));
         }
-        return { ...out, branch: target.name, ...(theirExams ? { customer_already_booked_there: theirExams, note: "ללקוח כבר יש תור בסניף הזה — אל תקבע עוד אחד. אם הוא זה שהתכוון אליו, פשוט אשר לו אותו." } : {}) };
+        const link = String(target.brain?.booking?.link || "").trim();
+        return { ...out, branch: target.name, ...(link ? { booking_link: link, link_note: `הקישור ליומן של ${target.name} לקביעה עצמית — הוסף אותו בשורה "📅 או לקבוע בעצמך ישירות ביומן: <הקישור>"` } : {}), ...(theirExams ? { customer_already_booked_there: theirExams, note: "ללקוח כבר יש תור בסניף הזה — אל תקבע עוד אחד. אם הוא זה שהתכוון אליו, פשוט אשר לו אותו." } : {}) };
       }
       const out = await runTool("book_appointment", { start: args.start, customer_name: args.customer_name }, tInput, tDeps, st);
       return { ...out, branch: target.name };
@@ -1568,7 +1577,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   const t0 = Date.now();
   const weatherCity = input.brain.weather?.enabled && input.channel !== "fb_comment" ? String(input.brain.weather.city || "").trim() : "";
   const [conv, givenCustomer, calendarEvents, weather] = await Promise.all([
-    getConversation(botId, input.sessionId),
+    getConversation(botId, input.resume?.historyFrom || input.sessionId),
     givenPhone ? readCustomer(deps, givenPhone).finally(() => (timing.customer = Date.now() - t0)) : Promise.resolve(null),
     readCalendarEvents(deps),
     weatherCity ? forecastFor(weatherCity, 10).catch(() => null) : Promise.resolve(null),
@@ -1642,7 +1651,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
       role: m.role === "user" ? "user" : "model",
       parts: [{ text: m.role === "bot" ? JSON.stringify({ reply: m.text, options: m.options || [] }) : m.text }],
     }));
-    const contents: any[] = [...history, { role: "user", parts: [{ text: userText || "(הלקוח לחץ על כפתור)" }] }];
+    const contents: any[] = [...history, { role: "user", parts: [{ text: input.resume ? "(הצוות ביקש שתמשיך את השיחה עכשיו — ראה את ההנחיה במערכת)" : userText || "(הלקוח לחץ על כפתור)" }] }];
     let finalText = "";
     // an AI that fails or is too slow ends in the "sorry" reply below, never in silence
     try {
@@ -1713,7 +1722,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
   await appendToConversation(
     { botId, sessionId: input.sessionId, agentId: String(input.agent.id), channel: input.channel, phone: st.phone, name: st.name, test: input.channel === "test" },
     [
-      userMsg,
+      ...(input.resume ? [] : [userMsg]),
       msg("bot", answer.reply, {
         ...(answer.options.length ? { options: answer.options } : {}),
         ...(answer.images.length ? { images: answer.images } : {}),

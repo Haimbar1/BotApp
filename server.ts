@@ -3404,6 +3404,9 @@ export async function createApp() {
         name: body.userName || body.name || undefined,
         waContext: body.waContext,
         fbContext: body.fbContext,
+        // only the staff's own routes set these (a website visitor's body must not)
+        late: channel === "whatsapp" || channel === "test" ? body.late : undefined,
+        resume: channel === "whatsapp" || channel === "test" ? body.resume : undefined,
       },
       { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent), branchBooking: branchFor(agent, true) }
     );
@@ -3644,7 +3647,7 @@ export async function createApp() {
             ? `וואטסאפ (Meta) סירב לשלוח: ${f.replace(/^Meta \([^)]*\):\s*/, "").slice(0, 120)}`
             : f.slice(0, 160);
   async function answerOnWhatsApp(
-    agent: any, msg: IncomingWa, token: string, copied: Promise<unknown>, transcribeMs?: number, deadline?: number, late?: { since: string }
+    agent: any, msg: IncomingWa, token: string, copied: Promise<unknown>, transcribeMs?: number, deadline?: number, late?: { since: string }, resume?: { note?: string }
   ): Promise<{ sent: number; failure: string }> {
     const phone = normalizeIsraeliPhone(msg.from) || msg.from;
     const turnStarted = Date.now();
@@ -3659,6 +3662,7 @@ export async function createApp() {
         userName: msg.name,
         waContext: { replyTo: msg.replyTo, templateButton: msg.templateButton, ad: msg.ad },
         late,
+        resume,
       }, deadline);
       // the AI stops at the deadline by itself; this catches the rest (CRM, database) hanging
       const hardStop = deadline ? deadline + 5000 - Date.now() : 0;
@@ -4500,6 +4504,46 @@ export async function createApp() {
       res.json({ success: true, answered, failed, remaining: within.length - i });
     } catch (e: any) {
       console.error("[WA] answer-missed failed:", e?.message || e);
+      res.status(500).json({ success: false, message: e?.message || "נכשל" });
+    }
+  });
+
+  // POST /api/bot-brain/continue { agentId, phone, note?, send? } — "🤖 המשך את השיחה" (Haim, 2026-12-06: שי wrote
+  // "I booked אמירים" to the פרדס חנה number, the bot transferred him and then he said thanks — nobody carried on).
+  // The bot picks the customer's WhatsApp chat up from where it stopped, with no new message from them.
+  // Without `send`: a dry run — the bot's reply is shown (a test turn: reads the real chat and the CRM, books
+  // and writes nothing, stored under its own test session). With `send`: the reply goes out on WhatsApp — only
+  // inside Meta's 24h window since the customer's last message, and once per 10 minutes per customer.
+  app.post("/api/bot-brain/continue", requireAuth, async (req: any, res: any) => {
+    const agent = ownAgentOr403(req, res, req.body?.agentId);
+    if (!agent) return;
+    if (isStopped(agent)) return res.status(400).json({ success: false, message: "הבוט מסומן \"לא פעיל\" — צריך להפעיל אותו ברשימת הבוטים" });
+    const phone = normalizeIsraeliPhone(String(req.body?.phone || ""));
+    if (!phone) return res.status(400).json({ success: false, message: "מספר טלפון לא תקין" });
+    const note = String(req.body?.note || "").trim().slice(0, 500) || undefined;
+    try {
+      const convs = await listConversations(String(agent.botId || ""), { phones9: [phone.slice(-9)] });
+      const conv = convs.find((c: any) => c.sessionId === `wa_${phone}`);
+      if (!conv || !conv.messages.length) return res.status(404).json({ success: false, message: "אין שיחת וואטסאפ עם הלקוח הזה אצל הבוט הזה" });
+      const lastCustomer = [...conv.messages].reverse().find((m: any) => m.role === "user");
+      const lastAt = lastCustomer ? Date.parse(lastCustomer.at) : 0;
+      const windowOpen = !!lastAt && Date.now() - lastAt < 24 * 3600_000;
+      if (!req.body?.send) {
+        const out = await turnFor(agent, "test", { sessionId: `test_resume_${phone}`, phone, name: conv.name, resume: { note, historyFrom: `wa_${phone}` } });
+        return res.json({ success: true, dryRun: true, windowOpen, reply: out.reply, options: out.options, notes: out.notes, timing: out.timing });
+      }
+      if (!windowOpen) return res.status(409).json({ success: false, message: "עברו יותר מ-24 שעות מההודעה האחרונה של הלקוח — וואטסאפ מאפשרת רק תבנית מאושרת" });
+      const config = await effectiveWhatsappConfig(agent);
+      const phoneNumberId = String(config?.phoneNumberId || "").trim();
+      const token = String(config?.systemUserAccessToken || "").trim();
+      if (!phoneNumberId || !token) return res.status(400).json({ success: false, message: "לבוט הזה אין חיבור וואטסאפ" });
+      if (!(await claimWaMessage(`resume_${phone}_${Math.floor(Date.now() / 600_000)}`))) return res.status(409).json({ success: false, message: "הבוט כבר המשיך את השיחה הזו ב-10 הדקות האחרונות" });
+      const msg = { id: `resume_${Date.now()}`, from: phone, name: conv.name, phoneNumberId, type: "text", text: "", raw: {} } as unknown as IncomingWa;
+      const done = await answerOnWhatsApp(agent, msg, token, Promise.resolve(), undefined, Date.now() + 40000, undefined, { note });
+      if (!done.sent || done.failure) return res.status(502).json({ success: false, message: `לא נשלח: ${failureReason(done.failure || "nothing sent")}` });
+      res.json({ success: true, sent: done.sent });
+    } catch (e: any) {
+      console.error("[WA] continue failed:", e?.message || e);
       res.status(500).json({ success: false, message: e?.message || "נכשל" });
     }
   });

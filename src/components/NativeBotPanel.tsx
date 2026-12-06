@@ -741,6 +741,7 @@ function WhatsAppCard({ botId, brain, saving, request, onSwitch }: { botId: stri
       {connected && <WaRoute agentId={brain.agentId} request={request} refresh={`${brain.nativeWhatsapp}`} />}
       {brain.lastWaTiming && <WaTiming t={brain.lastWaTiming} />}
       {connected && <AnswerMissed agentId={brain.agentId} request={request} />}
+      {connected && <ContinueChat agentId={brain.agentId} request={request} />}
       {!connected && webhook !== null && <div className="text-[10.5px] text-amber-300">לבוט הזה לא נראה חיבור וואטסאפ (לשונית "וואטסאפ הגדרות").</div>}
       {note && <div className="text-[11px] text-sky-200">{note}</div>}
     </div>
@@ -954,6 +955,61 @@ function AnswerMissed({ agentId, request }: { agentId: string; request: Request 
               <b>{c.name || c.phone}</b> <span className="text-slate-500">{c.phone} · {showDate(c.since)} · {c.count} הודעות</span> — {c.last}
             </div>
           ))}
+        </div>
+      )}
+      {note && <div className="text-sky-200">{note}</div>}
+    </div>
+  );
+}
+
+// "🤖 המשך את השיחה עם לקוח" (Haim, 2026-12-06): the bot picks a customer's WhatsApp chat up from where it
+// stopped, with no new message from them — first a preview (nothing sent, nothing booked), then send
+// (server: /api/bot-brain/continue; only within Meta's 24h window)
+function ContinueChat({ agentId, request }: { agentId: string; request: Request }) {
+  const [phone, setPhone] = useState("");
+  const [instr, setInstr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [preview, setPreview] = useState<{ reply: string; options: string[]; windowOpen: boolean } | null>(null);
+  const call = async (send: boolean) => {
+    const r = await request("/api/bot-brain/continue", { method: "POST", body: JSON.stringify({ agentId, phone, note: instr || undefined, send }) });
+    return r.json().catch(() => ({ success: false, message: "הבקשה נכשלה" }));
+  };
+  const run = async (send: boolean) => {
+    if (send && !confirm("הבוט ישלח עכשיו הודעה ללקוח בוואטסאפ. להמשיך?")) return;
+    setBusy(true);
+    setNote("");
+    try {
+      const d: any = await call(send);
+      if (!d.success) throw new Error(d.message || "נכשל");
+      if (send) {
+        setNote("✓ ההודעה נשלחה ללקוח");
+        setPreview(null);
+      } else setPreview({ reply: d.reply, options: d.options || [], windowOpen: !!d.windowOpen });
+    } catch (e: any) {
+      setNote(e?.message || "נכשל");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="text-[11px] border-t border-slate-800 pt-2 flex flex-col gap-2">
+      <div className="text-slate-300 font-bold">🤖 המשך את השיחה עם לקוח (בלי שהוא כתב משהו חדש)</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-0000000" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 w-36" />
+        <input value={instr} onChange={(e) => setInstr(e.target.value)} placeholder="הנחיה לבוט (לא חובה), למשל: תקבע לו באמירים" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 flex-1 min-w-[200px]" />
+        <button type="button" disabled={busy || !phone.trim()} onClick={() => run(false)} className={`${btn} px-3 py-1.5 border-slate-600 text-slate-200`}>👀 תצוגה מקדימה</button>
+        {preview && (
+          <button type="button" disabled={busy || !preview.windowOpen} onClick={() => run(true)} className={`${btn} px-3 py-1.5 border-emerald-500 text-white bg-emerald-600`}>
+            שלח ללקוח
+          </button>
+        )}
+      </div>
+      {preview && (
+        <div className="bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 whitespace-pre-wrap">
+          {preview.reply}
+          {!!preview.options.length && <div className="mt-1 text-sky-300">{preview.options.map((o) => `[ ${o} ]`).join("  ")}</div>}
+          {!preview.windowOpen && <div className="mt-1 text-amber-300">⚠️ עברו יותר מ-24 שעות מההודעה האחרונה של הלקוח — אי אפשר לשלוח</div>}
         </div>
       )}
       {note && <div className="text-sky-200">{note}</div>}
