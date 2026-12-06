@@ -3405,7 +3405,7 @@ export async function createApp() {
         waContext: body.waContext,
         fbContext: body.fbContext,
       },
-      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent) }
+      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent), branchBooking: branchFor(agent, true) }
     );
   }
 

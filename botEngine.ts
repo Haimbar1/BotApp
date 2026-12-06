@@ -67,6 +67,10 @@ export interface TurnDeps {
   // got "only events there"; it is a full branch): its own bot's knowledge, hours, address and calendar link.
   // { ok: false, branches: [...] } when the name doesn't match one.
   branch?: (name: string) => Promise<any>;
+  // Haim, 2026-12-06 — a customer whose exam was put at פרדס חנה said "I'm from the north, I booked אמירים" and the bot
+  // only transferred him to a rep. Like the voice bot: the other branch's booking hours + calendar ({ ok, name, brain, crm }),
+  // so the bot checks / books there itself.
+  branchBooking?: (name: string) => Promise<any>;
 }
 
 export interface TurnResult {
@@ -714,7 +718,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     // Haim, 2026-11-30: a customer asked the אמירים bot about פרדס חנה and was told it's only for events
     comment
       ? ""
-      : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — תן את הקישור של אותו סניף. כשהלקוח אומר שהוא צריך / מעדיף / גר ליד סניף אחר (למשל \"אני צריכה את אמירים, לא פרדס חנה\") — זו פנייה שהגיעה לסניף הלא נכון: קרא ל-transfer_to_branch (צריך מספר נייד — אם אין, בקש), והודע \"העברתי את הפנייה לסניף X, נציג משם יחזור אליך\". הסניף השני מקבל אותה כליד חדש ומטפל בבקשה. גם אם הלקוח מבקש שנציג מהסניף האחר יחזור אליו, או שאין לך תשובה — transfer_to_branch. אל תציע את זה מעצמך כשאתה יודע לענות.",
+      : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — תן את הקישור של אותו סניף. כשהלקוח אומר שהוא צריך / מעדיף / גר ליד סניף אחר, או שקבע שם (למשל \"אני מהצפון וקבעתי באמירים\", \"אני צריכה את אמירים, לא פרדס חנה\") — אל תסבך ואל תעביר לנציג: קרא ל-branch_free_slots עם שם הסניף (אם יש לו שם כבר תור — אשר לו אותו; אחרת הצע מועדים), ואחרי שבחר ואישר — branch_book (בשאלת האישור כתוב את שם הסניף). אם יש לו תור אצלנו שנקבע בטעות בסניף הלא נכון — אחרי שהתור החדש נקבע שאל אם לבטל אותו (cancel_appointment). רק אם הכלים מחזירים שאי אפשר לקבוע שם אוטומטית — transfer_to_branch (צריך מספר נייד — אם אין, בקש), והודע \"העברתי את הפנייה לסניף X, נציג משם יחזור אליך\". גם אם הלקוח מבקש שנציג מהסניף האחר יחזור אליו, או שאין לך תשובה — transfer_to_branch. אל תציע את זה מעצמך כשאתה יודע לענות.",
     // Haim, 2026-11-08: a customer who decided not to come goes to "לא רלוונטי" with the reason
     comment
       ? ""
@@ -806,6 +810,33 @@ const TOOLS = [
       type: "object",
       properties: { kind: { type: "string", enum: ["handoff", "bug"] }, text: { type: "string", description: "מה צריך לעשות / מה התקלה, בקצרה" } },
       required: ["kind", "text"],
+    },
+  },
+  {
+    name: "branch_free_slots",
+    description: "מועדים פנויים לבדיקה ביומן של סניף אחר ברשת (לפי השעות והיומן שלו), ואם יש ללקוח כבר תור שם. כשהלקוח צריך / קבע / גר ליד סניף אחר ורוצה לקבוע שם — קוראים לזה (ולא מעבירים לנציג).",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        branch: { type: "string", description: "שם הסניף כפי שהלקוח אמר, למשל 'אמירים'" },
+        from_date: { type: "string", description: "YYYY-MM-DD, ברירת מחדל היום" },
+        days: { type: "number", description: "כמה ימים לבדוק, ברירת מחדל 7" },
+        time_of_day: { type: "string", enum: ["any", "morning", "afternoon", "evening"] },
+      },
+      required: ["branch"],
+    },
+  },
+  {
+    name: "branch_book",
+    description: "קובע תור ביומן של סניף אחר ברשת, במועד פנוי מ-branch_free_slots ואחרי שהלקוח אישר (בשאלת האישור כתוב את שם הסניף). הלקוח נרשם שם על הנייד שלו והסניף שולח לו אישור. אם הוא כבר קבוע בסניף הלא נכון אצלנו — אחרי שהתור החדש נקבע, הצע לבטל את הישן (cancel_appointment).",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        branch: { type: "string", description: "שם הסניף" },
+        start: { type: "string", description: "YYYY-MM-DDTHH:mm" },
+        customer_name: { type: "string", description: "השם המלא של הלקוח" },
+      },
+      required: ["branch", "start", "customer_name"],
     },
   },
   {
@@ -1317,6 +1348,29 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       st.notes.push(note);
       if (!test && deps.onNote) await deps.onNote(note).catch((e) => console.warn("[BOT] onNote failed:", e?.message));
       return { ok: true };
+    }
+    case "branch_free_slots":
+    case "branch_book": {
+      const branch = String(args?.branch || "").trim().slice(0, 80);
+      if (!branch) return { ok: false, error: "חסר שם סניף" };
+      const fallback = { ok: false, error: "אי אפשר לקבוע אוטומטית בסניף הזה — העבר את הפנייה עם transfer_to_branch" };
+      if (!deps.branchBooking) return fallback;
+      const target = await deps.branchBooking(branch);
+      if (!target?.ok) return { ...fallback, branches: target?.branches, reason: target?.error };
+      const tInput: TurnInput = { ...input, brain: target.brain, weather: null };
+      const tDeps: TurnDeps = { ...deps, crm: target.crm };
+      if (name === "branch_free_slots") {
+        const out = await runTool("get_available_slots", args, tInput, tDeps, st);
+        let theirExams: any;
+        if (st.phone) {
+          const card = await readCustomer(tDeps, st.phone).catch(() => null);
+          const list = (card?.upcomingExams || []) as { id: string; start: string }[];
+          if (list.length) theirExams = list.map((x) => ({ exam_id: x.id, show: showSlot(x.start) }));
+        }
+        return { ...out, branch: target.name, ...(theirExams ? { customer_already_booked_there: theirExams, note: "ללקוח כבר יש תור בסניף הזה — אל תקבע עוד אחד. אם הוא זה שהתכוון אליו, פשוט אשר לו אותו." } : {}) };
+      }
+      const out = await runTool("book_appointment", { start: args.start, customer_name: args.customer_name }, tInput, tDeps, st);
+      return { ...out, branch: target.name };
     }
     case "branch_info": {
       const branch = String(args?.branch || "").trim().slice(0, 80);
