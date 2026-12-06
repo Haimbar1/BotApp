@@ -658,7 +658,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
           : "השם והטלפון כבר ידועים מהוואטסאפ — אל תבקש אותם (אלא אם אין שום שם אמיתי — אז רק שם).") +
         " ב-customer_name — השם המלא הכי טוב שידוע לך." +
         // Haim, 2026-11-19 — ניצה asked for a turn for יצחק next to hers
-        " תור לאדם נוסף (בן / בת זוג, ילד, חבר): לפני הקביעה בקש בהודעה אחת את השם המלא שלו ואת מספר הנייד שלו — \"כדי שנשלח לו אישור ותזכורת לפני הבדיקה\" (אם הלקוח כתב שכבר שלח את המספר למישהו בצוות — בקש אותו שוב כאן, בנימוס). ואז book_appointment עם for_other_person=true, customer_name = השם המלא שלו, person_phone = המספר. אם אין לו נייד משלו / הלקוח מבקש על המספר שלו — no_own_phone=true. כמה תורים (למשל ללקוח ולבן הזוג, זה אחרי זה) — שאלת אישור אחת על כולם (\"לקבוע לניצה ב-15:00 וליצחק ב-15:30?\") ואחרי האישור book_appointment לכל אחד. פחות אישורים: לא שואלים אותו דבר פעמיים — כשהלקוח בחר מועד מהכפתורים, אל תשאל \"להזיז / לקבוע?\" בנפרד, קרא ישר לכלי; ואם חסרים פרטים של האדם הנוסף — בקש רק אותם (בלי שאלת אישור באותה הודעה) ואז שאלה אחת מסכמת על האדם הנוסף. לעולם אל תכתוב \"לקבוע?\" בעצמך בלי לקרוא קודם ל-book_appointment — הקריאה היא ששואלת את שאלת האישור."
+        " תור לאדם נוסף (בן / בת זוג, ילד, חבר): לפני הקביעה בקש בהודעה אחת את השם המלא שלו ואת מספר הנייד שלו — \"כדי שנשלח לו אישור ותזכורת לפני הבדיקה\" (אם הלקוח כתב שכבר שלח את המספר למישהו בצוות — בקש אותו שוב כאן, בנימוס). ואז book_appointment עם for_other_person=true, customer_name = השם המלא שלו, person_phone = המספר. אם אין לו נייד משלו / הלקוח מבקש על המספר שלו — no_own_phone=true. כמה תורים (למשל ללקוח ולבן הזוג, זה אחרי זה) — שאלת אישור אחת על כולם (\"לקבוע לניצה ב-15:00 וליצחק ב-15:30?\") ואחרי האישור book_appointment לכל אחד. פחות אישורים: לא שואלים אותו דבר פעמיים — כשהלקוח בחר מועד מהכפתורים, אל תשאל \"להזיז / לקבוע?\" בנפרד, קרא ישר לכלי; ואם חסרים פרטים של האדם הנוסף — בקש רק אותם (בלי שאלת אישור באותה הודעה) ואז קרא ישר ל-book_appointment לאדם הנוסף — אין שאלת אישור נוספת כשהלקוח כבר ביקש ונתן שם ונייד (הכלי ידע). לעולם אל תכתוב \"לקבוע?\" בעצמך בלי לקרוא קודם ל-book_appointment — הקריאה היא ששואלת את שאלת האישור."
       : "",
     web && !phone && !comment
       ? '- באתר אתה לא יודע מי הלקוח. כשזה עוזר לו (קביעת / שינוי תור, בדיקת הזמנה, שאלה על הודעה שקיבל, או אחרי שעזרת בשאלה הראשונה) בקש בנימוס את מספר הנייד, למשל: "כדי שאוכל לבדוק את זה בשבילך, אפשר את מספר הנייד שלך? 🙂". כשהוא נותן מספר — קרא ל-link_customer_phone.'
@@ -1184,6 +1184,14 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       // the one combined question.)
       if (!other && !isConfirmed(st, key) && st.userText.replace(/^[•\s]+/, "").trim() === slotButton(start)) {
         st.confirmed = [...keysOf(st.confirmed), key].join(";");
+      }
+      // Haim, 2026-12-06: no last question for the neighbour — the customer asked for it and gave her name
+      // and mobile (the number must be in what the customer wrote, not invented by the model).
+      if (other && bookPhone !== st.phone && !isConfirmed(st, key)) {
+        const digits = (t: string) => t.replace(/\D/g, "");
+        if (digits(`${st.earlierUserText}\n${st.userText}`).includes(bookPhone.replace(/^972/, ""))) {
+          st.confirmed = [...keysOf(st.confirmed), key].join(";");
+        }
       }
       if (name === "book_appointment" && st.saidYes && askedToBookInText(st.lastBotText, start) && !isConfirmed(st, key)) {
         st.confirmed = [...keysOf(st.confirmed), key].join(";");
