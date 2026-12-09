@@ -87,7 +87,7 @@ export interface TurnResult {
   notes: BotNote[];
   // where the time went, in ms (shown in the bot's screen): customer = the CRM read, ai = each model
   // call, tools = each tool, total
-  timing: { customer: number; ai: number[]; tools: { name: string; ms: number }[]; total: number; error?: string; model?: string };
+  timing: { customer: number; ai: number[]; tools: { name: string; ms: number }[]; total: number; error?: string; recovered?: string; model?: string };
 }
 
 const TZ = "Asia/Jerusalem";
@@ -1700,6 +1700,16 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     }
     answer = parseBotAnswer(finalText);
     if (!answer.reply && !comment) answer.reply = "סליחה, לא הצלחתי לענות כרגע. אפשר לנסות שוב, או להשאיר מספר ונחזור אליך.";
+    // Haim, 2026-12-09 (e.s, 972505527889): the exam WAS booked, then the AI ran out of time for the
+    // closing sentence and the customer got "תקלה זמנית… העברתי לצוות" plus a staff alert / "צריכים עזרה".
+    // A booking that went through is answered with its time, and is not a failure: no apology, no handoff.
+    if (timing.error && st.booked.length && !comment && input.channel !== "test") {
+      const when = [...new Set(st.booked)].map(showSlot).join(" ו");
+      answer = { reply: `מעולה! 📅 התור נקבע: *${when}* ✅\nאם השעה לא מתאימה — כתבו לי ואשנה 😊`, options: ["👍 מתאים", "🔄 לשנות מועד"], images: [] };
+      console.warn(`[BOT] booked ${when} but the AI ran out of time — answered with the booking (${input.channel}, ${input.sessionId}): ${timing.error}`);
+      timing.recovered = timing.error;
+      delete timing.error;
+    }
   }
   // a late answer opens with a fixed apology line, set here and not by the model (Haim, 2026-11-15)
   if (input.late && answer.reply && !timing.error) answer.reply = `${LATE_APOLOGY}\n\n${answer.reply}`;
