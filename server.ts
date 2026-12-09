@@ -27,7 +27,7 @@ import {
 } from "./storage.js";
 import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForVaultPhone, agentsBorrowingPhone, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
-import { runBotTurn, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
+import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
 import { switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
@@ -3677,7 +3677,15 @@ export async function createApp() {
     } catch (e: any) {
       failure = e?.message || String(e);
       console.error("[WA] the bot's turn failed — sending an apology:", failure);
-      out = { reply: WA_SORRY, options: [], images: [], notes: [], timing: { customer: 0, ai: [], tools: [], total: Date.now() - turnStarted } } as any;
+      // the exam WAS booked before it failed: answer with it — no apology, no staff alert (2026-12-09)
+      const done = bookedSince(`wa_${phone}`, turnStarted);
+      if (done.length) {
+        console.warn(`[WA] booked ${done.join(", ")} before the turn failed — answering with the booking:`, failure);
+        failure = "";
+        out = { ...bookingReply(done), notes: [], timing: { customer: 0, ai: [], tools: [], total: Date.now() - turnStarted } } as any;
+      } else {
+        out = { reply: WA_SORRY, options: [], images: [], notes: [], timing: { customer: 0, ai: [], tools: [], total: Date.now() - turnStarted } } as any;
+      }
     }
     let handoffNote = out.notes.filter((n) => n.kind === "handoff").map((n) => n.text).join(" · ") || undefined;
     const ts = Date.now();

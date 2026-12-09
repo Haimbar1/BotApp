@@ -150,6 +150,22 @@ const toMinutes = (hhmm: string) => {
 };
 const fromMinutes = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
 
+// Exams booked by a turn, per chat — so a turn that fails AFTER the booking (the AI out of time, the function cut
+// at the hard stop) still answers with the booking and raises no failure / staff alert (2026-12-09)
+const bookedByChat = new Map<string, { at: number; slots: string[] }[]>();
+function noteBooked(sessionId: string, start: string) {
+  const list = (bookedByChat.get(sessionId) || []).filter((x) => Date.now() - x.at < 10 * 60_000);
+  list.push({ at: Date.now(), slots: [start] });
+  bookedByChat.set(sessionId, list);
+}
+export const bookedSince = (sessionId: string, sinceMs: number): string[] =>
+  [...new Set((bookedByChat.get(sessionId) || []).filter((x) => x.at >= sinceMs).flatMap((x) => x.slots))];
+export const bookingReply = (slots: string[]) => ({
+  reply: `מעולה! 📅 התור נקבע: *${slots.map(showSlot).join(" ו")}* ✅\nאם השעה לא מתאימה — כתבו לי ואשנה 😊`,
+  options: ["👍 מתאים", "🔄 לשנות מועד"],
+  images: [] as string[],
+});
+
 // "2026-10-28T10:30" → "יום רביעי 28/10 בשעה 10:30"
 export function showSlot(start: string): string {
   const date = start.slice(0, 10);
@@ -1286,6 +1302,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} התור של ${who} (${bookPhone.replace(/^972/, "0")}) הוזז ${replacedWas ? `מ-${showSlot(replacedWas)} ` : ""}ל-${showSlot(start)}.` }).catch(() => {});
         }
         st.booked.push(start);
+        noteBooked(input.sessionId, start);
         return { ok: true, moved_existing: true, for: who, from: res?.previousStart ? showSlot(res.previousStart) : replacedWas ? showSlot(replacedWas) : undefined, to: showSlot(start), note: "התור הקיים שלו הוזז — לא נוצר תור נוסף, והתור הישן בוטל. התור נקבע בלי שאלה מראש — בסיכום ציין את המועד של כל אחד, וסיים בבקשה קצרה: \"אם השעה לא מתאימה לכן — כתבו לי ואשנה 😊\", עם options \"👍 מתאים\" ו-\"🔄 לשנות מועד\"." };
       }
       if (name === "book_appointment") {
@@ -1306,10 +1323,12 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} נקבע תור ל${bookName} (${bookPhone.replace(/^972/, "0")}) ל-${showSlot(start)}. האישור והתזכורת נשלחים לנייד שלו.` }).catch(() => {});
         }
         st.booked.push(start);
+        noteBooked(input.sessionId, start);
         return { ok: true, start, show: showSlot(res.start || start), ...(other ? { for: bookName, confirmation_to: args?.person_phone ? "הנייד שלו" : "הנייד של הלקוח", note: "התור נקבע בלי שאלה מראש — בסיכום ציין את המועד של כל אחד, וסיים בבקשה קצרה: \"אם השעה לא מתאימה לכן — כתבו לי ואשנה 😊\", עם options \"👍 מתאים\" ו-\"🔄 לשנות מועד\"." } : {}) };
       }
       const res = await deps.crm({ action: "move", via: input.channel, phone: st.phone, examId: String(args?.exam_id || ""), start });
       st.booked.push(start);
+      noteBooked(input.sessionId, start);
       if (sameDayMove && !slotFree) {
         try {
           const note = await addNote({ agentId, botId, sessionId: input.sessionId, channel: input.channel, phone: st.phone, name: st.name, kind: "handoff", text: `🔁 ${st.name || "לקוח"} ביקש להזיז את התור ${was ? `מ-${showSlot(was)} ` : ""}ל-${showSlot(start)} (אותו יום) — בשעה הזו כבר יש תור אחר ביומן. הבוט אישר את ההזזה; צריך להסדיר ביניהם.` });
@@ -1705,7 +1724,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     // A booking that went through is answered with its time, and is not a failure: no apology, no handoff.
     if (timing.error && st.booked.length && !comment && input.channel !== "test") {
       const when = [...new Set(st.booked)].map(showSlot).join(" ו");
-      answer = { reply: `מעולה! 📅 התור נקבע: *${when}* ✅\nאם השעה לא מתאימה — כתבו לי ואשנה 😊`, options: ["👍 מתאים", "🔄 לשנות מועד"], images: [] };
+      answer = bookingReply([...new Set(st.booked)]);
       console.warn(`[BOT] booked ${when} but the AI ran out of time — answered with the booking (${input.channel}, ${input.sessionId}): ${timing.error}`);
       timing.recovered = timing.error;
       delete timing.error;
