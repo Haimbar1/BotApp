@@ -1,6 +1,7 @@
 import type { GoogleGenAI } from "@google/genai";
 import { HDate, HebrewCalendar, flags } from "@hebcal/core";
 import { forecastFor, type WeatherDay } from "./weather.js";
+import { wishedSlot } from "./bookingWish.js";
 import {
   addLesson,
   addNote,
@@ -1533,6 +1534,44 @@ async function bookingStuck(input: TurnInput, deps: TurnDeps, st: TurnState, con
   return true;
 }
 
+// Haim, 2026-12-10 (שי ניקסון): she asked to move her exam to "יום א' ב15:00", the AI ran out of time before
+// calling the tool, and she got "a technical fault — passed to the staff". When the AI fails and the customer's
+// own words state a day + an hour for an exam, the exam is booked / moved here without the AI — only when the
+// slot is free and inside the reception hours, and the customer has no more than one upcoming exam (several =
+// unclear which to move → a person). The CRM sends the WhatsApp confirmation like for any bot booking.
+// Returns the slot, or "" when nothing was done (the failure is then handed to the staff with the request).
+async function recoverBooking(input: TurnInput, deps: TurnDeps, st: TurnState): Promise<string> {
+  const b = input.brain.booking;
+  if (input.channel === "test" || input.channel === "fb_comment" || !st.phone || !deps.crm || !b?.enabled) return "";
+  const today = israelNow().date;
+  const start = wishedSlot(st.userText, st.earlierUserText, today);
+  if (!start) return "";
+  // it must be about an exam — the customer's words or the bot's last question
+  if (!/תור|בדיקה|בדיקת|מועד|לדחות|להזיז|לשנות|לקבוע|להקדים|שבוע/.test(`${recentUserText(st)}\n${st.lastBotText}`)) return "";
+  const day = start.slice(0, 10);
+  const upcoming = ((st.customer?.upcomingExams || []) as { id: string; start: string }[]).filter((x) => String(x.start || "").slice(0, 10) >= today);
+  if (upcoming.length > 1) return "";
+  if (upcoming.length === 1 && String(upcoming[0].start).slice(0, 16) === start) return start; // already there
+  try {
+    const r = await deps.crm({ action: "busy", from: day, to: day });
+    if (!freeSlots(b, r?.busy || [], day, 1, (d) => dayHours(input.brain, d).hours).includes(start)) return "";
+    if (upcoming.length === 1) {
+      await deps.crm({ action: "move", via: input.channel, phone: st.phone, examId: String(upcoming[0].id), start });
+    } else {
+      const name = bookingName("", st);
+      if (isPlaceholderName(name)) return "";
+      await deps.crm({ action: "book", via: input.channel, phone: st.phone, name, start, minutes: b.slotMinutes });
+    }
+    st.booked.push(start);
+    noteBooked(input.sessionId, start);
+    return start;
+  } catch (e: any) {
+    console.warn("[BOT] recovering the booking failed:", e?.message);
+    st.bookTrouble ||= `היומן לא קיבל את התור (${String(e?.message || e).slice(0, 120)})`;
+    return "";
+  }
+}
+
 // ---------- one turn ----------
 
 // "Thinking" off: it made the answer several times slower without better answers (the CRM's help
@@ -1728,6 +1767,18 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
       console.warn(`[BOT] booked ${when} but the AI ran out of time — answered with the booking (${input.channel}, ${input.sessionId}): ${timing.error}`);
       timing.recovered = timing.error;
       delete timing.error;
+    } else if (timing.error && !st.booked.length && !comment) {
+      // nothing was booked and the AI is gone: finish what the customer asked for in plain words, if it's clear
+      const slot = await recoverBooking(input, deps, st);
+      if (slot) {
+        answer = bookingReply([slot]);
+        console.warn(`[BOT] AI failed — booked ${slot} from the customer's own words (${input.channel}, ${input.sessionId}): ${timing.error}`);
+        timing.recovered = timing.error;
+        delete timing.error;
+      } else if (wishedSlot(st.userText, st.earlierUserText, israelNow().date)) {
+        // a day and an hour were asked for and couldn't be done: the staff get it with the story, not "try again"
+        st.bookTrouble ||= `ה-AI לא הספיק לענות, והלקוח ביקש ${showSlot(wishedSlot(st.userText, st.earlierUserText, israelNow().date))}`;
+      }
     }
   }
   // a late answer opens with a fixed apology line, set here and not by the model (Haim, 2026-11-15)
