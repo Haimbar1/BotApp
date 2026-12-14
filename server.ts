@@ -4002,6 +4002,10 @@ export async function createApp() {
       for (const id of await handleOwnerMessages(agent, messages, claimed, deadline).catch(() => [] as string[])) claimed.add(id);
     }
     const allClaimed = messages.length > 0 && messages.every((m) => claimed.has(m.id));
+    // WhastAppSystem keeps them in the inbox but doesn't read them as a customer (no "צריכים עזרה" / alerts — Haim,
+    // 2026-12-14: his campaign question to the marketing system was marked as a customer needing a rep)
+    const takenIds = messages.filter((m) => claimed.has(m.id)).map((m) => m.id);
+    if (takenIds.length) (payload as any).smartesekClaimed = takenIds;
 
     // WhastAppSystem still gets the copy of a stopped bot's messages, so the staff see them in the inbox
     if (stopped) {
