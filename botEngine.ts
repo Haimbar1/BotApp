@@ -1338,8 +1338,21 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         try {
           res = await deps.crm({ action: "book", via: input.channel, phone: bookPhone, name: bookName, start, minutes: slotLength(input.brain.booking, r?.busy || [], start) });
         } catch (e: any) {
-          st.bookTrouble ||= `היומן לא קיבל את התור (${String(e?.message || e).slice(0, 120)})`;
-          throw e;
+          // Haim, 2026-12-14 (Shahar Bar): the CRM booked the exam and sent the confirmation, but answered after
+          // our 20s — the bot reported a failure, opened a "couldn't book" task and later booked a second exam.
+          // A timeout isn't a refusal: look at the calendar before saying it failed.
+          const landed = /abort|timeout|timed out/i.test(String(e?.message || e))
+            ? await deps.crm({ action: "customer", phone: bookPhone }).then(
+                (c: any) => ((c?.upcomingExams || []) as { id: string; start: string }[]).find((x) => String(x.start || "").slice(0, 16) === start),
+                () => undefined
+              )
+            : undefined;
+          if (!landed) {
+            st.bookTrouble ||= `היומן לא קיבל את התור (${String(e?.message || e).slice(0, 120)})`;
+            throw e;
+          }
+          console.warn(`[BOT] book ${start} timed out but is on the calendar — counted as booked (${input.sessionId})`);
+          res = { ok: true, id: landed.id, start };
         }
         if (!other) {
           if (!isPlaceholderName(args?.customer_name)) st.name = String(args.customer_name).trim();
