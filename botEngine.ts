@@ -327,6 +327,21 @@ export function workingMinutesBetween(brain: Pick<BotBrain, "booking" | "events"
   return total;
 }
 
+// A freed gap shorter than the usual slot (Haim, 2026-12-14 — 17:20–17:40 on a Wednesday, a cancelled
+// 20-minute exam between two others, was never offered: the 30-minute grid had 17:00 and 17:30, both
+// overlapping an exam, so נועם said the latest time was 16:30). Such a gap is offered too when it holds
+// at least this many minutes, and is booked for the length that fits (slotLength).
+export const GAP_MINUTES = 20;
+const overlaps = (busy: { start: string; end: string }[], start: string, end: string) => busy.some((x) => x.start < end && x.end > start);
+const plusMinutes = (start: string, m: number) => `${start.slice(0, 10)}T${fromMinutes(toMinutes(start.slice(11, 16)) + m)}`;
+// How long to book a slot freeSlots offered: the usual length, or the gap's (≥ GAP_MINUTES) when only that fits
+export function slotLength(booking: BookingHours, busy: { start: string; end: string }[], start: string): number {
+  const step = Math.max(10, Number(booking.slotMinutes) || 30);
+  if (!overlaps(busy, start, plusMinutes(start, step))) return step;
+  for (let m = step - 5; m >= Math.min(GAP_MINUTES, step); m -= 5) if (!overlaps(busy, start, plusMinutes(start, m))) return m;
+  return step;
+}
+
 export function freeSlots(
   booking: BookingHours,
   busy: { start: string; end: string }[],
@@ -348,9 +363,20 @@ export function freeSlots(
         if (busy.some((x) => x.start < end && x.end > start)) continue;
         out.push(start);
       }
+      // a gap right after an exam (or a cancelled exam's slot) that the grid misses
+      const gap = Math.min(GAP_MINUTES, step);
+      for (const x of busy) {
+        if (x.end.slice(0, 10) !== date) continue;
+        const t = toMinutes(x.end.slice(11, 16));
+        if (t < a || t + gap > b) continue;
+        const start = `${date}T${fromMinutes(t)}`;
+        if (start < earliest || out.includes(start)) continue;
+        if (overlaps(busy, start, plusMinutes(start, gap))) continue;
+        out.push(start);
+      }
     }
   }
-  return out;
+  return out.sort();
 }
 
 // ---------- the answer's shape ----------
@@ -1310,7 +1336,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         const bookName = other ? String(args.customer_name).trim() : bookingName(args?.customer_name, st);
         let res: any;
         try {
-          res = await deps.crm({ action: "book", via: input.channel, phone: bookPhone, name: bookName, start, minutes: input.brain.booking.slotMinutes });
+          res = await deps.crm({ action: "book", via: input.channel, phone: bookPhone, name: bookName, start, minutes: slotLength(input.brain.booking, r?.busy || [], start) });
         } catch (e: any) {
           st.bookTrouble ||= `היומן לא קיבל את התור (${String(e?.message || e).slice(0, 120)})`;
           throw e;
@@ -1560,7 +1586,7 @@ async function recoverBooking(input: TurnInput, deps: TurnDeps, st: TurnState): 
     } else {
       const name = bookingName("", st);
       if (isPlaceholderName(name)) return "";
-      await deps.crm({ action: "book", via: input.channel, phone: st.phone, name, start, minutes: b.slotMinutes });
+      await deps.crm({ action: "book", via: input.channel, phone: st.phone, name, start, minutes: slotLength(b, r?.busy || [], start) });
     }
     st.booked.push(start);
     noteBooked(input.sessionId, start);
@@ -2260,19 +2286,32 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       // Any free time inside the day's reception hours (Haim, 2026-10-26: the customer asked for 14:30,
       // and only the 20-minute grid's 14:20 / 14:40 were accepted) — not in the next hour, and not
       // overlapping anything on the calendar but the exam being moved itself
-      const len = Math.max(10, Number(brain.booking.slotMinutes) || 30);
-      const [a, b] = [toMinutes(start.slice(11, 16)), toMinutes(start.slice(11, 16)) + len];
-      const inHours = ranges(hoursFor(start.slice(0, 10))).some(([o, c]) => a >= o && b <= c);
+      const full = Math.max(10, Number(brain.booking.slotMinutes) || 30);
       const now = israelNow();
       const soon = `${now.date}T${fromMinutes(Math.min(toMinutes(now.time) + 60, 24 * 60 - 1))}`;
-      const end = `${start.slice(0, 10)}T${fromMinutes(b)}`;
-      const ownEnd = exam ? new Date(Date.parse(`${exam.start}:00Z`) + len * 60000).toISOString().slice(0, 16) : "";
+      const ownEnd = exam ? new Date(Date.parse(`${exam.start}:00Z`) + full * 60000).toISOString().slice(0, 16) : "";
       const r = await crm({ action: "busy", from: start.slice(0, 10), to: start.slice(0, 10) });
-      const clash = (r?.busy || []).some((x: { start: string; end: string }) => {
-        const from = x.start > start ? x.start : start;
-        const to = x.end < end ? x.end : end;
-        return from < to && !(exam && from >= exam.start && to <= ownEnd); // an overlap only with itself is fine
-      });
+      // the usual length, else a freed gap of ≥ GAP_MINUTES (Haim, 2026-12-14 — a cancelled 20-minute exam's slot)
+      const fits = (len: number) => {
+        const [a, b] = [toMinutes(start.slice(11, 16)), toMinutes(start.slice(11, 16)) + len];
+        const inHours = ranges(hoursFor(start.slice(0, 10))).some(([o, c]) => a >= o && b <= c);
+        const end = `${start.slice(0, 10)}T${fromMinutes(b)}`;
+        const clash = (r?.busy || []).some((x: { start: string; end: string }) => {
+          const from = x.start > start ? x.start : start;
+          const to = x.end < end ? x.end : end;
+          return from < to && !(exam && from >= exam.start && to <= ownEnd); // an overlap only with itself is fine
+        });
+        return { inHours, clash };
+      };
+      let len = full;
+      let { inHours, clash } = fits(full);
+      if (!clash && !inHours) ({ inHours, clash } = fits(Math.min(GAP_MINUTES, full)));
+      if (clash) {
+        for (let m = full - 5; m >= Math.min(GAP_MINUTES, full); m -= 5) {
+          const f = fits(m);
+          if (!f.clash) { len = m; ({ inHours, clash } = f); break; }
+        }
+      }
       if (!inHours || start < soon || clash) {
         return {
           ok: false,
@@ -2282,7 +2321,7 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       }
       if (!exam) {
         const rawName = String(customerCard?.name || customerCard?.lead?.name || args?.customer_name || "").trim();
-        const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: brain.booking.slotMinutes });
+        const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: len });
         if (!booked || booked.ok === false) return { ok: false, say_instead: "לא הצלחנו לרשום את התור ביומן — הצוות יחזור לתאם", reason: "book-failed" };
         return { ok: true, say: `התור נקבע ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
       }
