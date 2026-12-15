@@ -8,6 +8,16 @@ allowed. If the session has to start on a `claude/...` branch, merge it into `ma
 in the same step as the branch push, so no change is ever left unmerged. Don't open a pull request
 unless asked.
 
+## A branch's hours live only in the portal's "כרטיס סניף" (Haim, 2026-12-15)
+
+For a bot of a portal business (`agent.tenantId`), `brain.booking.hours` and `brain.booking.link` come from the
+portal's branch card (`GET {PORTAL_URL}/api/public/branch/<tenant>` → `examHours` / `bookingLink`; `branchCard.ts`,
+1-min cache, last good value when the portal is down) on **every** brain read — `setBrainOverlay` in server.ts
+wraps `getBrain`. The screen shows them read-only with a link to the card (`booking.fromPortal`); the save route
+keeps the stored copy and ignores the screen's hours. What the bot held before moved into the card once
+(`seedBranchCard` → the portal's `/api/branch-seed`, which takes the exam hours only once ever). A bot with no
+portal business keeps its own editable hours. Don't add another place to edit hours.
+
 This file is read automatically by Claude Code at the start of a session in this repo. See also `ARCHITECTURE.md`, `TASKS.md`, and `SETUP.md`. **This exploration was shallower than the sibling WhastAppSystem-/CRM docs** — treat anything not explicitly stated here as unverified, and re-check the actual code rather than assuming.
 
 ## What this system is

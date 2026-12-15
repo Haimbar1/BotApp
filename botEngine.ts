@@ -2135,7 +2135,7 @@ function reportHoursMismatch(crm: CrmCaller, phone: string, day: string, hours: 
   const text =
     `🐞 שעות הקבלה של הבוט החכם לא תואמות את היומן: ב${showDay(day)} מוגדר בבוט "${hours.trim() || "אין קבלה"}", ` +
     `אבל ביומן יש תורים ${found.slice(0, 6).join(", ")}. הלקוח ביקש את היום הזה, ונאמר לו שנציג יחזור לתאם. ` +
-    `לתקן ב-BotApp ← הבוט ← "שעות לקביעת תורים".`;
+    `לתקן בפורטל ← העסק ← "כרטיס סניף" (שעות לקביעת תורים).`;
   crm({ action: "note", via: "voice", phone, title: "🐞 תקלה בבוט — שעות קבלה לא תואמות ליומן", text, important: true }).catch(() => {});
 }
 

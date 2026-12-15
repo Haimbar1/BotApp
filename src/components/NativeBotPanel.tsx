@@ -20,7 +20,7 @@ interface Brain {
   lastFbMessageAt?: string;
   lastFbError?: { at: string; what: string; message: string };
   qa: Qa[];
-  booking: { enabled: boolean; hours: Record<string, string>; slotMinutes: number; daysAhead: number; link?: string };
+  booking: { enabled: boolean; hours: Record<string, string>; slotMinutes: number; daysAhead: number; link?: string; fromPortal?: { url: string; hasHours: boolean } };
   voiceNotes?: string;
   autofilledAt?: string;
   events?: BotEvent[];
@@ -333,17 +333,42 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
           <input type="checkbox" checked={brain.booking.enabled} onChange={(e) => edit({ booking: { ...brain.booking, enabled: e.target.checked } })} />
           <span className="text-xs font-black text-white">📅 הבוט קובע, מזיז ומבטל תורים ביומן הסניף</span>
         </label>
-        <p className="text-[10.5px] text-slate-500">
-          הבוט מציע רק מועדים פנויים ביומן (לפי השעות כאן, בלי תורים וחסימות קיימים). פורמט: 10:00-13:00, 16:00-19:00 — ריק = סגור.
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {DAYS.map((d, i) => (
-            <label key={d} className="flex items-center gap-2 text-[11px] text-slate-300">
-              <span className="w-12 shrink-0">{d}</span>
-              <input className={input} dir="ltr" value={brain.booking.hours[String(i)] || ""} placeholder="סגור" onChange={(e) => setHours(i, e.target.value)} />
-            </label>
-          ))}
-        </div>
+        {brain.booking.fromPortal ? (
+          <>
+            {/* Haim, 2026-12-15: the branch's hours are edited only in the portal's "כרטיס סניף" */}
+            <p className="text-[10.5px] text-slate-400">
+              הבוט מציע רק מועדים פנויים ביומן, בשעות של כרטיס הסניף בפורטל — שם (ורק שם) משנים שעות פתיחה ושעות לקביעת תורים, והן מגיעות לבוט, לנועה, ליומן ב-CRM ולאתר.{" "}
+              <a href={brain.booking.fromPortal.url} target="_blank" rel="noreferrer" className="text-sky-400 underline">
+                ✏️ לשינוי השעות בכרטיס הסניף
+              </a>
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+              {DAYS.map((d, i) => (
+                <div key={d} className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <span className="w-12 shrink-0">{d}</span>
+                  <span dir="ltr" className={brain.booking.hours[String(i)] ? "text-white" : "text-slate-500"}>
+                    {brain.booking.hours[String(i)] || "סגור"}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {!brain.booking.fromPortal.hasHours && <p className="text-[10.5px] text-amber-400">עדיין לא הוזנו שעות בכרטיס הסניף — הבוט לא יציע תורים עד שיוזנו.</p>}
+          </>
+        ) : (
+          <>
+            <p className="text-[10.5px] text-slate-500">
+              הבוט מציע רק מועדים פנויים ביומן (לפי השעות כאן, בלי תורים וחסימות קיימים). פורמט: 10:00-13:00, 16:00-19:00 — ריק = סגור.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {DAYS.map((d, i) => (
+                <label key={d} className="flex items-center gap-2 text-[11px] text-slate-300">
+                  <span className="w-12 shrink-0">{d}</span>
+                  <input className={input} dir="ltr" value={brain.booking.hours[String(i)] || ""} placeholder="סגור" onChange={(e) => setHours(i, e.target.value)} />
+                </label>
+              ))}
+            </div>
+          </>
+        )}
         <div className="flex flex-wrap gap-4 text-[11px] text-slate-300">
           <label className="flex items-center gap-2">
             אורך תור (דקות)
@@ -361,6 +386,8 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
             dir="ltr"
             value={brain.booking.link || ""}
             placeholder="https://cal.com/..."
+            readOnly={!!brain.booking.fromPortal}
+            title={brain.booking.fromPortal ? "משתנה בכרטיס הסניף בפורטל" : undefined}
             onChange={(e) => edit({ booking: { ...brain.booking, link: e.target.value } })}
           />
         </label>
@@ -538,7 +565,7 @@ function VoicePromptEditor({ agentId, request, onMessage }: { agentId: string; r
           <div className="text-[10.5px] text-slate-500">
             {edited ? "✏️ פרומפט שנערך ידנית — שינויים בשכל של הבוט לא נכנסים אליו (חוץ מהשעות והאירועים)." : "🤖 אוטומטי — נכתב מהשכל של הבוט ומתעדכן איתו. עריכה ושמירה הופכות אותו לשלכם."}
             {" "}
-            <span dir="ltr">{"{{booking_hours}}"}</span> = שעות הקבלה והתור האחרון (מ"שעות לקביעת תורים"), <span dir="ltr">{"{{events}}"}</span> = אירועים וחגים,{" "}
+            <span dir="ltr">{"{{booking_hours}}"}</span> = שעות הקבלה והתור האחרון (מכרטיס הסניף בפורטל), <span dir="ltr">{"{{events}}"}</span> = אירועים וחגים,{" "}
             <span dir="ltr">{"{{customer_context}}"}</span> = מה שה-CRM יודע על הלקוח — מתמלאים לבד בכל שיחה.
             {purpose === "new_lead" && " בשיחות ללידים חדשים ה-CRM משתמש בפרומפט שכתוב בסוכן ב-ElevenLabs (ומוסיף לו רק את השעות), אלא אם סומן בהגדרות השיחות שם להשתמש בפרומפט של הבוט החכם."}
           </div>

@@ -24,6 +24,9 @@ export interface BookingHours {
   // the branch's own self-booking page (Cal.com / the site's calendar) — Facebook customers get it
   // (Haim, 2026-11-22: Pardes Hanna's Facebook bot quoted old hours instead of sending the calendar)
   link?: string;
+  // Set on read, never meaningful in storage: hours / link came from the portal's "כרטיס סניף" (the only
+  // place they are edited since 2026-12-15 — branchCard.ts); `url` = that page, for the screen's link
+  fromPortal?: { url: string; hasHours: boolean };
 }
 
 // A day or days that aren't like the usual week (Haim, 2026-10-23): aid days out of the branch, a
@@ -229,16 +232,34 @@ const withDefaults = (agentId: string, data: any): BotBrain => {
   };
 };
 
+// Applied to every brain read (server.ts sets it): the portal's branch card's hours and booking link
+// replace the stored ones for a bot of a portal business. Never fails a read.
+type BrainOverlay = (brain: BotBrain) => Promise<BotBrain>;
+let overlay: BrainOverlay | null = null;
+export function setBrainOverlay(fn: BrainOverlay) {
+  overlay = fn;
+}
+const withOverlay = async (brain: BotBrain): Promise<BotBrain> => {
+  if (!overlay) return brain;
+  try {
+    return await overlay(brain);
+  } catch (e: any) {
+    console.warn("[bot-store] brain overlay failed:", e?.message || e);
+    return brain;
+  }
+};
+
 export async function getBrain(agentId: string): Promise<BotBrain> {
   const d = db();
-  if (!d) return withDefaults(agentId, local().brains[agentId]);
+  if (!d) return withOverlay(withDefaults(agentId, local().brains[agentId]));
   await d.ready;
   const { rows } = await d.pool.query("SELECT data FROM botapp_bot_brain WHERE agent_id = $1", [agentId]);
-  return withDefaults(agentId, rows[0]?.data);
+  return withOverlay(withDefaults(agentId, rows[0]?.data));
 }
 
 export async function saveBrain(brain: BotBrain): Promise<BotBrain> {
-  const next = withDefaults(brain.agentId, { ...brain, updatedAt: new Date().toISOString() });
+  const { fromPortal: _fromPortal, ...booking } = (brain.booking || {}) as BookingHours;
+  const next = withDefaults(brain.agentId, { ...brain, booking: booking as BookingHours, updatedAt: new Date().toISOString() });
   const d = db();
   if (!d) {
     local().brains[brain.agentId] = next;

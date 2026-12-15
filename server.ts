@@ -27,10 +27,11 @@ import {
 } from "./storage.js";
 import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForVaultPhone, agentsBorrowingPhone, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
+import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
-import { switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
+import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
 // Builds the Express app (all /api routes). Used two ways: locally / on a normal server it is
@@ -332,6 +333,42 @@ export async function createApp() {
     }
     return list;
   }
+
+  // The portal's "כרטיס סניף" is the only place for a branch's hours and booking link (Haim, 2026-12-15):
+  // every brain read of a bot that belongs to a portal business takes them from there (branchCard.ts).
+  // A card with no hours yet gets the bot's own moved in once; until then the bot keeps its stored ones.
+  setBrainOverlay(async (brain) => {
+    const agent = readAgents().find((a: any) => String(a.id) === String(brain.agentId));
+    const tenantId = agent?.tenantId;
+    if (tenantId == null || !/^\d+$/.test(String(tenantId))) return brain;
+    const card = await branchCard(tenantId);
+    if (!card) return brain;
+    const own = brain.booking.hours || {};
+    const ownHours = Object.values(own).some((h) => String(h || "").trim());
+    const ownLink = String(brain.booking.link || "").trim();
+    // what the card is missing and the bot has moves in (once — the card's values win after that)
+    // (the bot's hours = the hours exams were booked by so far → the card's exam hours, once ever — the
+    // portal refuses a second time, so a person's choice there is never undone)
+    const norm = (w: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(w || {}).filter(([, v]) => String(v || "").trim()).map(([k, v]) => [k, String(v).replace(/\s+/g, "")])));
+    const examToSeed = ownHours && !card.examHoursSeparate && norm(own) !== norm(card.hours);
+    if (examToSeed || (!card.bookingLink && ownLink)) {
+      seedBranchCard(
+        tenantId,
+        { ...(examToSeed ? { examHours: own } : {}), ...(!card.bookingLink && ownLink ? { bookingLink: ownLink } : {}) },
+        `BotApp (${agent.businessName || agent.name || agent.id})`
+      ).catch(() => {});
+    }
+    return {
+      ...brain,
+      booking: {
+        ...brain.booking,
+        // until the move above is in (or if the portal refused it) the card's; while moving, the bot's own
+        hours: card.hasHours && !(examToSeed && !examSeedRefused(tenantId)) ? { ...card.examHours } : own,
+        link: card.bookingLink || ownLink,
+        fromPortal: { url: branchCardUrl(tenantId), hasHours: card.hasHours },
+      },
+    };
+  });
 
   // Every place that saves an agent's WhatsApp (Meta) connection goes through here: when it changed
   // for an agent of a business, the new values are written to the portal vault too (one value per
@@ -4356,7 +4393,11 @@ export async function createApp() {
       ...(b.autofilledAt ? { autofilledAt: String(b.autofilledAt) } : {}),
     };
     try {
-      const brain = await saveBrain({ ...(stored || (await getBrain(agent.id))), ...fields });
+      // hours / link of a portal business's bot are the portal's (the overlay) — what the screen sent is kept
+      // only as the stored copy, and the answer is the brain as the bot reads it
+      if (stored?.booking?.fromPortal) fields.booking = { ...fields.booking, hours: stored.booking.hours, link: stored.booking.link || "" };
+      await saveBrain({ ...(stored || (await getBrain(agent.id))), ...fields });
+      const brain = await getBrain(agent.id);
       res.json({ success: true, brain });
     } catch (e: any) {
       // Express 4 doesn't answer a request whose async handler threw — the screen sat on "שומר…"
@@ -4638,8 +4679,8 @@ export async function createApp() {
               "שנה רק את מה שביקש, ושאר הטקסט נשאר מילה במילה. אל תוסיף מידע שלא כתוב ושלא ביקש.\n" +
               "המקומות {{booking_hours}}, {{events}}, {{customer_name}}, {{customer_context}}, {{appointment_when}}, {{today}} מתמלאים לבד בכל שיחה — " +
               "השאר אותם בדיוק במקומם (אלא אם ביקש במפורש להוריד אחד מהם).\n" +
-              "{{booking_hours}} הוא שעות הקבלה והתור האחרון בכל יום, מתוך ההגדרה \"שעות לקביעת תורים\" ב-BotApp, וגובר על שעות שכתובות בטקסט. " +
-              "אם הבקשה היא לשנות שעות קבלה / תור אחרון — שנה גם את השעות שכתובות בטקסט, וב-note כתוב לבעל העסק בעברית שכדי שזה יעבוד צריך לשנות גם את \"שעות לקביעת תורים\" ב-BotApp (שם אורך התור קובע את התור האחרון). " +
+              "{{booking_hours}} הוא שעות הקבלה והתור האחרון בכל יום, מתוך \"כרטיס סניף\" בפורטל (שעות לקביעת תורים), וגובר על שעות שכתובות בטקסט. " +
+              "אם הבקשה היא לשנות שעות קבלה / תור אחרון — שנה גם את השעות שכתובות בטקסט, וב-note כתוב לבעל העסק בעברית שכדי שזה יעבוד צריך לשנות גם את השעות ב\"כרטיס סניף\" בפורטל (ואורך התור ב-BotApp קובע את התור האחרון). " +
               "אחרת note ריק.\n\n" +
               `מה לשנות: ${instruction}\n\nהפרומפט:\n${prompt}`,
           }],
