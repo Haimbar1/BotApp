@@ -978,6 +978,7 @@ interface TurnState {
   bookAsked: boolean; // a booking tool asked for missing details / offered other times — the chat goes on
   booked: string[]; // exams booked in this turn
   bookedEarlier: Set<string>; // exams this conversation booked before
+  inBranch?: string; // set while branch_book books in another branch — its exam is not on our customer card
   voice: boolean; // this message is a transcribed voice note
   userText: string; // what the customer wrote this turn
   earlierUserText: string; // the customer's two messages before it (a request for a person may come first)
@@ -1240,7 +1241,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       // Haim, 2026-11-13: right after booking 14:30 the model called book again on the customer's next
       // click ("סוגי מסגרות"), the calendar had her own exam there, and the bot told her "14:30 is taken"
       // and offered times again. A time that is already this customer's exam is never "taken".
-      const own = other ? undefined : ((st.customer?.upcomingExams || []) as { id: string; start: string }[]).find((x) => String(x.start || "").slice(0, 16) === start);
+      const own = other || st.inBranch ? undefined : ((st.customer?.upcomingExams || []) as { id: string; start: string }[]).find((x) => String(x.start || "").slice(0, 16) === start);
       if (own) {
         st.bookAsked = true;
         return {
@@ -1357,7 +1358,8 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         if (!other) {
           if (!isPlaceholderName(args?.customer_name)) st.name = String(args.customer_name).trim();
           // a second call in the same turn must see it as booked (above)
-          if (st.customer) st.customer.upcomingExams = [...(st.customer.upcomingExams || []), { id: String(res.id || ""), start }];
+          // (not for another branch's exam: on our card it read as "an appointment here at the same time — cancel it?" — Haim, 2026-12-15, Shlomi)
+          if (st.customer && !st.inBranch) st.customer.upcomingExams = [...(st.customer.upcomingExams || []), { id: String(res.id || ""), start }];
         } else if (st.phone && st.phone !== bookPhone) {
           // the one who asked sees it on their own card too
           await deps.crm({ action: "note", via: input.channel, phone: st.phone, title: "תור לאדם נוסף", text: `לבקשת ${st.name || "הלקוח"} נקבע תור ל${bookName} (${bookPhone.replace(/^972/, "0")}) ל-${showSlot(start)}. האישור והתזכורת נשלחים לנייד שלו.` }).catch(() => {});
@@ -1437,8 +1439,14 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
         const link = String(target.brain?.booking?.link || "").trim();
         return { ...out, branch: target.name, ...(link ? { booking_link: link, link_note: `הקישור ליומן של ${target.name} לקביעה עצמית — הוסף אותו בשורה "📅 או לקבוע בעצמך ישירות ביומן: <הקישור>"` } : {}), ...(theirExams ? { customer_already_booked_there: theirExams, note: "ללקוח כבר יש תור בסניף הזה — אל תקבע עוד אחד. אם הוא זה שהתכוון אליו, פשוט אשר לו אותו." } : {}) };
       }
-      const out = await runTool("book_appointment", { start: args.start, customer_name: args.customer_name }, tInput, tDeps, st);
-      return { ...out, branch: target.name };
+      st.inBranch = target.name;
+      let out: any;
+      try {
+        out = await runTool("book_appointment", { start: args.start, customer_name: args.customer_name }, tInput, tDeps, st);
+      } finally {
+        st.inBranch = undefined;
+      }
+      return { ...out, branch: target.name, ...(out?.ok ? { note: `התור נקבע ביומן של ${target.name}. זה התור היחיד שנקבע עכשיו — אל תציע לבטל אותו ואל תתייחס אליו כתור "קיים" בסניף שלנו.` } : {}) };
     }
     case "branch_info": {
       const branch = String(args?.branch || "").trim().slice(0, 80);
