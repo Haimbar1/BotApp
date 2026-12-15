@@ -114,3 +114,12 @@ Any `referral` on a WhatsApp message = a Meta ad: `replyContext` tells the bot i
 ## Weather forecast: a better day instead of a cancellation (Haim, 2026-12-02)
 
 `weather.ts` reads Open-Meteo (free, no key; the branch's town is geocoded once and cached, the forecast 30 min; any failure = no forecast, the bot carries on). Per agent, `brain.weather` { enabled, city } ("🌦️ תחזית מזג אוויר" in the events card; off by default; not copied by "שכפל בוט" — the town is the branch's). When on, each turn (not Facebook comments) puts 10 days of forecast in the prompt (`weatherSection`; a day is "⚠️ קשה" = thunderstorm, ≥10mm rain, ≥4mm and ≥60% chance, gusts ≥60 km/h, ≥37° or ≤4°). A customer who says they won't come because of the weather is **not** cancelled: the bot checks the forecast, and offers `get_available_slots` with `good_weather_only=true` (only days without ⚠️; `weatherByDay` in the answer) and then `reschedule_appointment` after the usual confirmation. Not done yet: the bot reaching out first (a reminder the evening before a bad day) — that needs the CRM's reminder flow.
+
+
+## A branch with no bot of its own is booked by its network's bots (Haim, 2026-12-15)
+
+שלומי (portal business 6) is run by אמירים' team and has no BotApp bot: `branchFor` (server.ts) gives such a
+branch this bot's knowledge with THAT branch's portal card (exam hours, booking link, address) and a CRM caller
+signed as that branch (`crmForTenant`), so `branch_free_slots` / `branch_book` (chat, web, and נועה's voice tools)
+book on its own calendar and `branch_info` answers with its address and hours. Needs the branch's card hours and
+its Google calendar shared with the service account for editing.

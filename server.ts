@@ -3354,7 +3354,10 @@ export async function createApp() {
 
   // The CRM, for the business's bot (POST /api/bot/tools, x-bot-token). null = no business / no secret
   function crmFor(agent: any): CrmCaller | null {
-    const tenant = agentTenant(agent);
+    return crmForTenant(agentTenant(agent));
+  }
+  // The CRM's bot tools as a portal business (also a branch that has no bot of its own — branchFor)
+  function crmForTenant(tenant: any): CrmCaller | null {
     const secret = process.env.SSO_SHARED_SECRET;
     if (!tenant || !secret) return null;
     return async (body) => {
@@ -3468,6 +3471,31 @@ export async function createApp() {
       if (hits.length !== 1) return { ok: false, branches: list.map((b) => b.name), error: hits.length ? "כמה סניפים מתאימים — שאל את הלקוח איזה" : "לא נמצא סניף בשם הזה" };
       const b = hits[0];
       const found = b.portalTenantId ? await businessBot(String(b.portalTenantId)) : null;
+      // A branch with no bot of its own (Haim, 2026-12-15 — שלומי is run by אמירים' team and answered by
+      // אמירים' bots): this bot's knowledge with THAT branch's portal card (reception hours, booking link,
+      // address) and that branch's CRM / calendar — so its customers are booked on its own calendar.
+      if (!found && b.portalTenantId) {
+        const card = await branchCard(b.portalTenantId).catch(() => null);
+        const theirCrm = crmForTenant(String(b.portalTenantId));
+        if (card?.hasHours && theirCrm) {
+          const mine = await getBrain(String(agent.id));
+          const brain = {
+            ...mine,
+            booking: { ...mine.booking, enabled: true, hours: { ...card.examHours }, link: card.bookingLink || "", fromPortal: { url: branchCardUrl(b.portalTenantId), hasHours: true } },
+          };
+          if (raw) return { ok: true, name: b.name, brain, crm: theirCrm };
+          return {
+            ok: true,
+            branch: b.name,
+            address: card.address || undefined,
+            phone: card.phone || undefined,
+            waze: card.wazeUrl || undefined,
+            booking_link: card.bookingLink || undefined,
+            hours_and_events: voiceHoursSection(brain),
+            note: `זה סניף מלא של הרשת, עם אותו צוות שלנו. ענה לפי הכתובת והשעות כאן (לא של הסניף שלנו). לקביעת תור שם — branch_free_slots ואז branch_book עם שם הסניף${card.bookingLink ? ", או הקישור (booking_link)" : ""}.`,
+          };
+        }
+      }
       if (raw) {
         const otherCrm = found ? crmFor(found.agent) : null;
         if (!found || !otherCrm || found.brain?.booking?.enabled === false) return { ok: false, error: `אין לנו קביעת תורים אוטומטית בסניף ${b.name}` };
