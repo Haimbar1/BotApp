@@ -123,3 +123,8 @@ branch this bot's knowledge with THAT branch's portal card (exam hours, booking 
 signed as that branch (`crmForTenant`), so `branch_free_slots` / `branch_book` (chat, web, and נועה's voice tools)
 book on its own calendar and `branch_info` answers with its address and hours. Needs the branch's card hours and
 its Google calendar shared with the service account for editing.
+Such a branch is **open regularly** (2026-12-16 — a campaign announced "an aid day in שלומי", which is really
+every Tuesday per its card, and the bot said there are no aid days): `branch_info` returns its card's
+`opening_hours` and a note that an "aid day / open day" there is its regular opening day; the network bot's own
+`brain.events` are not given to it; and `eventsSection(…, hasBranches)` tells the bot to call `branch_info`
+before answering "no date planned" about an aid day / visit in a place that may be a branch.

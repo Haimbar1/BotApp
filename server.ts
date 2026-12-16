@@ -3456,6 +3456,14 @@ export async function createApp() {
   // אמירים bot about פרדס חנה and was told it only holds events; it's a full branch with its own bot, hours and
   // calendar link). The CRM lists the network's other branches; each one's bot is found by its portal business.
   // raw = the voice tools' view: { ok, name, brain, crm } of the branch (its booking hours and calendar), to book there
+  // a portal card's opening hours ({ "0": "09:00-13:00", … } by weekday, Sunday = 0) as Hebrew lines
+  function openingHoursText(hours: Record<string, string> | undefined): string {
+    const days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+    return Object.entries(hours || {})
+      .filter(([, v]) => String(v || "").trim())
+      .map(([k, v]) => `יום ${days[Number(k)] ?? k}: ${String(v).trim()}`)
+      .join("\n");
+  }
   function branchFor(agent: any, raw = false): ((name: string) => Promise<any>) | undefined {
     const crm = crmFor(agent);
     if (!crm) return undefined;
@@ -3479,8 +3487,10 @@ export async function createApp() {
         const theirCrm = crmForTenant(String(b.portalTenantId));
         if (card?.hasHours && theirCrm) {
           const mine = await getBrain(String(agent.id));
+          // אמירים' own special days (aid days, closures) aren't שלומי's — that branch runs on its card's hours
           const brain = {
             ...mine,
+            events: [],
             booking: { ...mine.booking, enabled: true, hours: { ...card.examHours }, link: card.bookingLink || "", fromPortal: { url: branchCardUrl(b.portalTenantId), hasHours: true } },
           };
           if (raw) return { ok: true, name: b.name, brain, crm: theirCrm };
@@ -3491,8 +3501,10 @@ export async function createApp() {
             phone: card.phone || undefined,
             waze: card.wazeUrl || undefined,
             booking_link: card.bookingLink || undefined,
+            opening_hours: openingHoursText(card.hours) || undefined,
             hours_and_events: voiceHoursSection(brain),
-            note: `זה סניף מלא של הרשת, עם אותו צוות שלנו. ענה לפי הכתובת והשעות כאן (לא של הסניף שלנו). לקביעת תור שם — branch_free_slots ואז branch_book עם שם הסניף${card.bookingLink ? ", או הקישור (booking_link)" : ""}.`,
+            // 2026-12-16: a campaign announced "an aid day in שלומי" — it is open every Tuesday, as its card says
+            note: `זה סניף פעיל ופתוח של הרשת, עם אותו צוות שלנו, בימים ובשעות כאן (מכרטיס הסניף בפורטל) — באופן קבוע, כל שבוע. "יום סיוע" / "יום פתוח" שפורסם בסניף הזה הוא יום הפתיחה הקבוע שלו: ענה שהסניף פתוח בימים ובשעות האלה והצע לקבוע. לעולם אל תגיד שאין שם ימי סיוע, שאין מועד מתוכנן או שהסניף סגור. ענה לפי הכתובת והשעות כאן (לא של הסניף שלנו). לקביעת תור שם — branch_free_slots ואז branch_book עם שם הסניף${card.bookingLink ? ", או הקישור (booking_link)" : ""}.`,
           };
         }
       }

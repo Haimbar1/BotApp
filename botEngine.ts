@@ -591,7 +591,7 @@ function facebookBookingSection(brain: BotBrain, today: string, comment: boolean
   return lines.join("\n");
 }
 
-function eventsSection(brain: BotBrain, today: string): string {
+function eventsSection(brain: BotBrain, today: string, hasBranches = false): string {
   const until = addDays(today, EVENTS_AHEAD);
   const span = (e: BotEvent) => (e.to && e.to !== e.from ? `${showDay(e.from)} עד ${showDay(e.to)}` : showDay(e.from));
   const effect = (e: BotEvent) => (e.effect === "closed" ? " — סגור, לא קובעים תורים" : e.effect === "hours" ? ` — שעות קבלה: ${e.hours}` : "");
@@ -612,6 +612,11 @@ function eventsSection(brain: BotBrain, today: string): string {
     "\n# אירועים וימים מיוחדים (מהיומן — המקור היחיד לתאריכים שלהם)\n" +
     (lines.length ? lines.join("\n") : "- כרגע אין ביומן אירועים מתוכננים (ימי סיוע, ביקורים בישובים וכו').") +
     "\n- אם בשיחה הזו אמרת קודם תאריך של אירוע שלא מופיע ברשימה (למשל מהשכל הישן) — הוא שגוי: אל תחזור עליו, ותקן (\"סליחה, טעיתי קודם — ...\").\n- תאריכים של ימי סיוע, ביקורים בישובים / באזורים, ימי פתיחה ואירועים — רק מהרשימה הזו. תאריכים כאלה שכתובים בשכל או בשאלות ותשובות ישנים — לעולם אל תשתמש בהם ואל תזכיר אותם. אם הלקוח שואל על אירוע / מקום שאין ברשימה — אמור שכרגע אין מועד מתוכנן (בלי להמציא ובלי להעביר לנציג)." +
+    // Haim, 2026-12-16: a campaign announced "an aid day in שלומי", but שלומי is a network branch open every
+    // Tuesday (its portal card) — the bot answered "no aid days planned". A branch is checked before saying so.
+    (hasBranches
+      ? "\n- חוץ מזה: סניפים של הרשת. כשהלקוח שואל על יום סיוע / יום פתוח / ביקור / \"מתי אתם ב-X\" (גם בתגובה להודעה שקיבל) ואין לכך אירוע ברשימה — לפני שאתה אומר שאין מועד, קרא ל-branch_info עם שם המקום. אם זה סניף שלנו — הוא פתוח קבוע בימים ובשעות שחזרו מהכלי, ו\"יום סיוע\" / \"יום פתוח\" שפורסם שם הוא פשוט יום הפתיחה הקבוע שלו: ענה שהסניף פתוח (באיזה ימים ושעות) והצע לקבוע שם (branch_free_slots). לעולם אל תגיד על סניף כזה שאין ימי סיוע / שאין מועד מתוכנן / שהוא סגור."
+      : "") +
     "\n- כשהלקוח שואל מתי אתם במקום / באזור מסוים (למשל \"מתי אתם במשגב?\") — חפש ברשימה אירוע באותו מקום או קרוב אליו (אותו אזור, עד כחצי שעה נסיעה — למשל משגב ↔ כרמיאל, סכנין, מעלות; פרדס חנה ↔ חדרה, זכרון יעקב) לפי 📍, הכותרת והפרטים, וענה עם התאריכים והמקום המדויק (\"אנחנו לא במשגב עצמה, אבל ב-3/11 נהיה בכרמיאל — 15 דקות ממך\"). אם אין שום אירוע באזור — אמור שכרגע לא מתוכנן והצע את הסניף.\n- כשהלקוח שואל אם פתוחים / מתי אפשר להגיע / על סניף — ענה לפי הרשימה הזו. אם יש כאן משהו שקשור למה שהלקוח מתעניין בו (למשל פתיחת סניף באזור שלו, יום סיוע) — הזכר אותו בקצרה." +
     // Haim, 2026-10-28: a customer whose glasses were ready at the branch said "אגיע היום" and was
     // told that today's pickup is in Harish — an event announced only to the customers who ordered there
@@ -671,7 +676,7 @@ function bookingName(given: unknown, st: TurnState): string {
   return known[0] || "לקוח";
 }
 
-function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { firstToday: boolean; profileName: string; lastChatAt: string }): string {
+function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { firstToday: boolean; profileName: string; lastChatAt: string; hasBranches?: boolean }): string {
   const now = israelNow();
   const qa = input.brain.qa.filter((x) => x.q.trim() && x.a.trim() && !EVENT_DATE_LINE(`${x.q} ${x.a}`));
   const lessons = input.lessons.filter((l) => l.active);
@@ -711,7 +716,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     comment && input.fbContext?.postText
       ? `\n# הפוסט / המודעה שעליהם הלקוח הגיב\n«${input.fbContext.postText.slice(0, 1500)}»\nהתגובה שלו היא על זה (למשל "כמה זה עולה?", "פרטים", "עד מתי?") — ענה בהקשר הזה בלי לשאול על מה הוא מדבר.`
       : "",
-    eventsSection(input.brain, now.date),
+    eventsSection(input.brain, now.date, !comment && !!ctx.hasBranches),
     weatherSection(input.weather, bookingOn, String(input.brain?.weather?.city || "").trim()),
     comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn) : "",
     input.resume
@@ -892,7 +897,7 @@ const TOOLS = [
   },
   {
     name: "branch_info",
-    description: "מידע על סניף אחר ברשת (למשל פרדס חנה-כרכור כשהלקוח פנה אלינו באמירים, או להפך): הכתובת, השעות, האירועים, הקישור לקביעת תור שלו, ו\"השכל\" של הבוט של אותו סניף — כל מה שהבוט שלו יודע. קרא לזה בכל פעם שהלקוח שואל על סניף אחר, מתי פתוח שם, איפה זה, או רוצה לקבוע שם תור. אל תגיד שהסניף \"רק לאירועים\" — זה סניף מלא כמו שלנו.",
+    description: "מידע על סניף אחר ברשת (למשל פרדס חנה-כרכור כשהלקוח פנה אלינו באמירים, או להפך): הכתובת, השעות, האירועים, הקישור לקביעת תור שלו, ו\"השכל\" של הבוט של אותו סניף — כל מה שהבוט שלו יודע. קרא לזה בכל פעם שהלקוח שואל על סניף אחר, מתי פתוח שם, איפה זה, על יום סיוע / יום פתוח / אירוע שם, או רוצה לקבוע שם תור. אל תגיד שהסניף \"רק לאירועים\" — זה סניף מלא כמו שלנו.",
     parametersJsonSchema: { type: "object", properties: { branch: { type: "string", description: "שם הסניף כפי שהלקוח אמר, למשל 'פרדס חנה'" } }, required: ["branch"] },
   },
   {
@@ -1765,7 +1770,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
       const res = await generate(deps.ai, {
         contents,
         config: {
-          systemInstruction: systemPrompt(input, st.customer, st.phone, { firstToday, profileName: String(input.name || conv?.name || "").trim(), lastChatAt: conv?.messages?.at(-1)?.at || "" }),
+          systemInstruction: systemPrompt(input, st.customer, st.phone, { firstToday, profileName: String(input.name || conv?.name || "").trim(), lastChatAt: conv?.messages?.at(-1)?.at || "", hasBranches: !!deps.branch }),
           // in a public comment nothing personal happens — no phone, no calendar; only a note for the staff
           tools: [{ functionDeclarations: input.channel === "fb_comment" ? TOOLS.filter((t) => t.name === "note_for_staff") : TOOLS }],
           temperature: 0.4,
