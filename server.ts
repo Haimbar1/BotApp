@@ -1369,6 +1369,50 @@ export async function createApp() {
   // Duplicating a bot (Haim, 2026-11-09 — a branch is the same bot with a different address / hours,
   // and must use its own business's CRM, calendar and number). The businesses a copy can go to:
   // the one the screen is in, the portal's list, and every business that already has a bot.
+  // The WhatsApp number each bot really answers on (Haim, 2026-12-18): the card showed the owner's
+  // phone (ownerPhone, where alerts go), so two bots of one owner looked like they shared a number.
+  // The number comes from the portal (effectiveWhatsappConfig — the business's number for BotApp),
+  // shown as Meta writes it (display_phone_number, cached 10 min per number id).
+  const waDisplayCache = new Map<string, { at: number; phone: string }>();
+  const waGraph = (process.env.META_GRAPH_URL || "https://graph.facebook.com/v20.0").replace(/\/$/, "");
+  const waDisplayPhone = async (phoneNumberId: string, token: string): Promise<string> => {
+    const hit = waDisplayCache.get(phoneNumberId);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.phone;
+    let phone = "";
+    try {
+      const r = await fetch(`${waGraph}/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const d: any = await r.json().catch(() => ({}));
+      phone = String(d?.display_phone_number || "");
+    } catch {
+      phone = "";
+    }
+    if (phone) waDisplayCache.set(phoneNumberId, { at: Date.now(), phone });
+    return phone;
+  };
+  // → { numbers: { [agentId]: { phoneNumberId, phone } } } for the given agents the user may see;
+  // an agent with no WhatsApp number is left out.
+  app.get("/api/agents/wa-numbers", requireAuth, async (req: any, res: any) => {
+    const ids = new Set(String(req.query?.ids || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 300));
+    const agents = readAgents().filter((a: any) => ids.has(String(a.id)) && canAccessAgent(req.user, a));
+    const numbers: Record<string, { phoneNumberId: string; phone: string }> = {};
+    await Promise.all(
+      agents.map(async (a: any) => {
+        const cfg = await effectiveWhatsappConfig(a).catch(() => a.whatsappConfig || {});
+        const id = String(cfg?.phoneNumberId || "").trim();
+        if (!id) return;
+        const token = String(cfg?.systemUserAccessToken || "").trim();
+        let phone = token ? await waDisplayPhone(id, token) : "";
+        // the bot's own saved number only when it is still the number it answers on
+        if (!phone && String(a.whatsappConfig?.phoneNumberId || "").trim() === id) phone = String(a.whatsappConfig?.phoneNumber || "");
+        numbers[a.id] = { phoneNumberId: id, phone };
+      })
+    );
+    res.json({ success: true, numbers });
+  });
+
   app.get("/api/agents/duplicate-targets", requireAuth, async (req: any, res: any) => {
     if (!isSuper(req.user)) return res.status(403).json({ success: false, message: "שכפול בוט מורשה למנהל המערכת בלבד" });
     const byId = new Map<string, string>();

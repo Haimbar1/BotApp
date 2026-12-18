@@ -479,6 +479,23 @@ export default function App() {
 
   // Business configurator states
   const [agents, setAgents] = useState<AgentConfig[]>([]);
+  // The WhatsApp number each bot answers on, from the portal (server: /api/agents/wa-numbers) —
+  // shown on its card instead of looking like the owner's phone is the bot's number.
+  const [waNumbers, setWaNumbers] = useState<Record<string, { phoneNumberId: string; phone: string }>>({});
+  const agentIdsKey = agents.map((a) => a.id).join(",");
+  useEffect(() => {
+    if (!sessionToken || !agentIdsKey) return;
+    let cancelled = false;
+    apiFetch(`/api/agents/wa-numbers?ids=${encodeURIComponent(agentIdsKey)}`, { headers: { Authorization: `Bearer ${sessionToken}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.success && d.numbers) setWaNumbers(d.numbers);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionToken, agentIdsKey]);
   const [activeId, setActiveId] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("active");
@@ -6296,10 +6313,21 @@ ${videos || "(לא הוגדר)"}
                             <Bot className="w-3 h-3 text-slate-500" />
                             {agent.botId || "N/A"}
                           </span>
+                          {waNumbers[agent.id] ? (
+                            <span className="flex items-center gap-1 text-emerald-400" title="מספר הוואטסאפ שהבוט עונה עליו (מהפורטל)">
+                              <MessageSquare className="w-3 h-3 text-emerald-500" />
+                              <bdi dir="ltr">{waNumbers[agent.id].phone || `ID ${waNumbers[agent.id].phoneNumberId}`}</bdi>
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-slate-500" title="לעסק של הבוט אין מספר וואטסאפ בפורטל">
+                              <MessageSquare className="w-3 h-3 text-slate-600" />
+                              אין וואטסאפ
+                            </span>
+                          )}
                           {agent.ownerPhone && (
-                            <span className="flex items-center gap-1">
+                            <span className="flex items-center gap-1" title="הטלפון של הבעלים — לשם נשלחות ההתראות. זה לא המספר שהבוט עונה עליו">
                               <Smartphone className="w-3 h-3 text-slate-500" />
-                              {agent.ownerPhone}
+                              בעלים <bdi dir="ltr">{agent.ownerPhone}</bdi>
                             </span>
                           )}
                         </div>
