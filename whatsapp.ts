@@ -81,12 +81,18 @@ export function incomingMessages(payload: any): IncomingWa[] {
             break;
           case "image":
             text = m.image?.caption ? `[שלח/ה תמונה] ${m.image.caption}` : "[שלח/ה תמונה]";
+            mediaId = m.image?.id; // read by readPicture (a prescription — Haim, 2026-12-19)
+            mimeType = m.image?.mime_type;
             break;
           case "video":
             text = m.video?.caption ? `[שלח/ה וידאו] ${m.video.caption}` : "[שלח/ה וידאו]";
             break;
           case "document":
             text = `[שלח/ה מסמך${m.document?.filename ? `: ${m.document.filename}` : ""}]`;
+            if (/pdf|image/i.test(String(m.document?.mime_type || ""))) {
+              mediaId = m.document?.id;
+              mimeType = m.document?.mime_type;
+            }
             break;
           case "location":
             text = `[שלח/ה מיקום${m.location?.name ? `: ${m.location.name}` : ""}]`;
@@ -158,6 +164,44 @@ export async function transcribeVoice(ai: GoogleGenAI, mediaId: string, token: s
     }
   }
   throw last || new Error("transcription failed");
+}
+
+// A picture / PDF the customer sent → what's in it, for the bot (Haim, 2026-12-19 — שחר בר sent his
+// prescription and the bot "doesn't see pictures"). A prescription is read value by value; a value that
+// can't be read is [לא ברור], never guessed. The picture itself stays in the conversation for the staff.
+export async function readPicture(ai: GoogleGenAI, mediaId: string, token: string): Promise<string> {
+  const { data, mimeType } = await downloadMedia(mediaId, token);
+  if (data.length > 15 * 1024 * 1024) return "";
+  const models = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
+  let last: any = null;
+  for (const model of models) {
+    try {
+      const res = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType, data: data.toString("base64") } },
+              {
+                text:
+                  "זו תמונה / מסמך שלקוח של חנות אופטיקה שלח בוואטסאפ. ענה בעברית, בשורה אחת או שתיים, בלי הקדמות.\n" +
+                  "אם זה מרשם משקפיים או עדשות מגע: התחל ב\"מרשם משקפיים:\" (או \"מרשם עדשות מגע:\") וכתוב את הערכים כפי שכתובים, לכל עין — ימין (R / OD) ושמאל (L / OS): SPH, CYL, AXIS, ADD, PRISM אם יש, ו-PD; אחריהם תאריך הבדיקה ושם המקום / הבודק אם כתובים. " +
+                  "ערך שלא קריא בבירור — כתוב [לא ברור]. לעולם אל תנחש מספר ואל תשלים ערך שלא כתוב.\n" +
+                  "אחרת — תאר בקצרה מה רואים (למשל: מסגרת משקפיים שחורה מלבנית, צילום מסך של מודעה, משקפיים שבורים בזרוע).",
+              },
+            ],
+          },
+        ],
+        config: { temperature: 0 },
+      });
+      return String(res.text || "").trim().replace(/\s*\n+\s*/g, " · ").slice(0, 600);
+    } catch (e: any) {
+      last = e;
+      console.warn(`[WA] reading a picture with ${model} failed:`, e?.message || e);
+    }
+  }
+  throw last || new Error("reading the picture failed");
 }
 
 // ---------- the bot's answer → WhatsApp messages ----------

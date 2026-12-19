@@ -29,7 +29,7 @@ import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig,
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
-import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
+import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
@@ -4209,6 +4209,21 @@ export async function createApp() {
             m.text = transcript ? `🎤 ${transcript}` : "🎤 [הודעה קולית — לא הצלחתי לתמלל]";
             m.raw.text = { body: m.text };
             transcribeMs.set(m.id, Date.now() - t);
+          })
+      );
+
+      // a picture / PDF → what's in it, for the bot only (the payload keeps the picture for the inbox and the staff):
+      // a prescription is read value by value (Haim, 2026-12-19 — שחר בר's prescription went unseen)
+      await Promise.all(
+        messages
+          .filter((m) => m.mediaId && (m.type === "image" || m.type === "document"))
+          .map(async (m) => {
+            try {
+              const seen = ai && token ? await readPicture(ai, m.mediaId!, token) : "";
+              if (seen) m.text = `${m.text} · 🖼️ מה רואים: ${seen}`;
+            } catch (e: any) {
+              console.warn("[WA] reading a picture failed:", e?.message);
+            }
           })
       );
 
