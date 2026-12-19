@@ -1010,6 +1010,21 @@ interface TurnState {
   userText: string; // what the customer wrote this turn
   earlierUserText: string; // the customer's two messages before it (a request for a person may come first)
   leadFromAd: boolean; // the CRM was already asked to open a lead from the ad in this turn
+  // the latest prescription the customer sent as a picture / PDF in this chat, as readPicture read it (Haim, 2026-12-19)
+  prescription?: { text: string; at: string };
+}
+const RX_MARK = "🖼️ מה רואים:";
+// the latest prescription a picture of this conversation held ("🖼️ מה רואים: מרשם …"), with when it was sent
+function lastPrescription(messages: { role: string; text: string; at: string }[]): { text: string; at: string } | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "user") continue;
+    const k = String(m.text || "").indexOf(RX_MARK);
+    if (k < 0) continue;
+    const seen = m.text.slice(k + RX_MARK.length).trim();
+    if (/^מרשם/.test(seen)) return { text: seen.slice(0, 500), at: m.at };
+  }
+  return undefined;
 }
 const EARLIER_ASK_MS = 30 * 60 * 1000;
 
@@ -1435,7 +1450,8 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       // the handoff note above = "צריכים עזרה" + the staff alert; the CRM also opens a task for a person and moves the lead to sales
       let crm: any = null;
       if (deps.crm) {
-        crm = await deps.crm({ action: "ready_buyer", via: input.channel, phone: st.phone, name: st.name, summary, said, hasPrescription: !!args?.has_prescription }).catch((e) => {
+        const rx = st.prescription;
+        crm = await deps.crm({ action: "ready_buyer", via: input.channel, phone: st.phone, name: st.name, summary, said, hasPrescription: !!args?.has_prescription || !!rx, prescription: rx?.text, prescriptionAt: rx?.at }).catch((e) => {
           console.warn("[BOT] ready_buyer failed:", e?.message);
           return null;
         });
@@ -1764,6 +1780,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
     earlierUserText: (conv?.messages || [])
       .filter((m) => m.role === "user" && Date.now() - Date.parse(m.at) <= EARLIER_ASK_MS)
       .slice(-2).map((m) => m.text).join("\n"),
+    prescription: lastPrescription([...((conv?.messages || []) as any[]), { role: "user", text: String(input.text || ""), at: new Date().toISOString() }]),
   };
   if (st.phone) {
     if (st.phone === givenPhone) st.customer = givenCustomer;
