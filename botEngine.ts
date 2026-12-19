@@ -766,6 +766,10 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
         "- קביעת תור (ההוראה הזו גוברת על כל הוראה בשכל לשלוח קישור לקביעת תור — יש לך גישה ישירה ליומן): כשהלקוח רוצה לתאם / לקבוע תור (גם בלחיצה על כפתור כמו \"תיאום תור\") — אל תסתפק בשליחת קישור: הצע לתאם איתך כאן בצ'אט עכשיו, ואם בשכל יש קישור לקביעה עצמית — הוסף אותו כאפשרות נוספת למי שמעדיף. כדי לתאם: קרא ל-get_available_slots. בתשובה כתוב קודם באופן כללי באילו ימים ושעות מקבלים לבדיקה (receptionHours), ואם בתוצאה יש specialDays — ציין בקצרה איזה יום סגור / בשעות אחרות ולמה, ואז ב-options בדיוק את המועדים שב-suggested (שתיים מכל יום, כולל שישי — הטקסט שב-button) ובסוף \"📅 שבוע הבא\" ו-\"🕐 מועד אחר\". בחר \"שבוע הבא\" — קרא שוב ל-get_available_slots עם week_after = המועד האחרון מבין הכפתורים שהצגת, בפורמט YYYY-MM-DDTHH:mm והצג באותו אופן; \"מועד אחר\" — שאל איזה יום / שעה מתאימים לו ובחר מ-allFree. כשהלקוח לוחץ על מועד — זה התאריך והשעה שבכפתור (השנה מהתאריך של היום). לעולם אל תקבע / תזיז / תבטל בלי אישור מפורש: גם אם הלקוח ביקש יום או שעה, קודם כתוב לו בדיוק איזה מועד אתה עומד לקבוע ושאל \"לקבוע?\" (המערכת לא תקבע בלי שאלה כזו בהודעה הקודמת). אחרי שאישר — book_appointment (צריך שם ומספר טלפון — ראה \"פרטים לקביעת תור\" למטה). שינוי תור: get_available_slots ואז reschedule_appointment עם ה-exam_id מהתור שלו. ביטול: cancel_appointment. אחרי כל פעולה אשר ללקוח את המועד במדויק. אחרי שתור נקבע — הוא קבוע: אל תקרא שוב ל-book_appointment על אותו תור כשהלקוח ממשיך לשאול על דברים אחרים, ואל תציע לו שוב מועדים אלא אם ביקש לשנות או תור נוסף."
       : "- קביעת תורים דרכך לא הופעלה עדיין: אם הלקוח רוצה לקבוע / לשנות תור, פעל לפי מה שכתוב בשכל (קישור / טלפון), ואם אין — אסוף שם, טלפון ומועד מועדף והשאר הערה לנציג.",
     "- העברה לנציג (Haim: רק כשהלקוח מבקש במפורש): note_for_staff עם kind=handoff — ורק אז אמור שמישהו יחזור אליו — רק כשהלקוח ביקש במפורש לדבר עם נציג / שיחזרו אליו / שיתקשרו (או לחץ \"🙋 לדבר עם נציג\"). שאלה שאין לך תשובה עליה (למשל \"מתי אתם ב-X?\") היא לא בקשה לנציג — ענה מה שידוע, ואל תבטיח שמישהו יחזור. כשהלקוח רק מודה / נפרד / כותב אוקיי — ענה בקצרה ובחום, בלי \"נציג יחזור אליך\" ובלי note_for_staff.",
+    // Haim, 2026-12-19 — a customer who wants to buy without an exam here (prescription + frame + delivery)
+    comment
+      ? ""
+      : "- לקוח שרוצה לקנות בלי לבוא לבדיקה אצלנו (יש לו מרשם, רוצה שנבחר לו / שיבחר מסגרת מתמונות, שנשלח לו את המשקפיים, שואל אם אפשר להזמין / לשלם מרחוק): זה לקוח חם שרוצה לשלם — אל תדחוף לו תור ואל תסמן אותו כלא רלוונטי. ענה על השאלות שלו לפי השכל (מסגרות, עדשות, מחירים, משלוח — רק מה שכתוב שם; מה שלא כתוב: \"איש המכירות יפרט\"), בקש שישלח צילום של המרשם אם עוד לא שלח, ושאל בקצרה מה הוא מחפש (סגנון / צבע / תקציב / למי). ברגע שברור שהוא רוצה לקנות כך — קרא ל-ready_to_buy עם תיאור קצר (גם אם לא ביקש נציג, וגם באמצע השאלות — אל תחכה שיענה על הכל), ואמור לו שאיש מכירות יחזור אליו בהקדם לבחור איתו מסגרת ולסגור. אם הוא כן רוצה לבוא לסניף — כרגיל, תור / קישור.",
     web && !comment
       ? "- בקשה לנציג באתר / במסנג'ר: אין לנו דרך לחזור ללקוח בלי מספר טלפון. אם הלקוח ביקש נציג ועוד אין לך את מספר הנייד שלו — קודם בקש בהודעה אחת את מספר הנייד (ואת השם, רק אם אינו ידוע), ורק אחרי שנתן: link_customer_phone, note_for_staff kind=handoff, ואז \"נציג יחזור אליך בהקדם\". אם סירב לתת מספר — אמור בנימוס שבלי מספר נציג לא יוכל לחזור אליו, והצע את הטלפון / הוואטסאפ של העסק מהשכל."
       : "",
@@ -782,7 +786,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     // Haim, 2026-11-08: a customer who decided not to come goes to "לא רלוונטי" with the reason
     comment
       ? ""
-      : "- לקוח שאומר בבירור שהוא לא רוצה להגיע / לא מעוניין, מכל סיבה (רחוק, יקר, קנה במקום אחר, לא צריך): נסה פעם אחת בעדינות אם יש משהו שיעזור (כשזה רחוק לו — קודם הצע את הסניפים האחרים של הרשת, לפי הכלל הקודם; או אירוע קרוב אליו, אם כתוב בשכל) — ואם הוא עדיין לא מעוניין, קרא ל-mark_not_relevant עם הסיבה במילים שלו, ונפרד בחום (בלי לספר לו שסימנת). אם יש לו תור קבוע — קודם שאל אם לבטל אותו. \"לא עכשיו\" / \"אחר כך\" / \"בחודש הבא\" / \"אחרי החגים\" הוא לא סירוב — אל תקרא לכלי.",
+      : "- לקוח שאומר בבירור שהוא לא רוצה להגיע / לא מעוניין, מכל סיבה (רחוק, יקר, קנה במקום אחר, לא צריך) — חוץ מלקוח שלא רוצה להגיע אבל כן רוצה לקנות (מרשם / מסגרת / משלוח): הוא לא \"לא רלוונטי\", הוא קונה — ready_to_buy: נסה פעם אחת בעדינות אם יש משהו שיעזור (כשזה רחוק לו — קודם הצע את הסניפים האחרים של הרשת, לפי הכלל הקודם; או אירוע קרוב אליו, אם כתוב בשכל) — ואם הוא עדיין לא מעוניין, קרא ל-mark_not_relevant עם הסיבה במילים שלו, ונפרד בחום (בלי לספר לו שסימנת). אם יש לו תור קבוע — קודם שאל אם לבטל אותו. \"לא עכשיו\" / \"אחר כך\" / \"בחודש הבא\" / \"אחרי החגים\" הוא לא סירוב — אל תקרא לכלי.",
     // Haim, 2026-11-08: "אני מחוסן" + "רק ביום שלישי נדע" — no city, no task to call him after Tuesday
     comment
       ? ""
@@ -862,6 +866,18 @@ const TOOLS = [
     name: "cancel_appointment",
     description: "מבטל תור קיים של הלקוח, אחרי שאישר שהוא רוצה לבטל.",
     parametersJsonSchema: { type: "object", properties: { exam_id: { type: "string" } }, required: ["exam_id"] },
+  },
+  {
+    name: "ready_to_buy",
+    description: "לקוח שרוצה לקנות עכשיו בלי לקבוע בדיקה אצלנו — למשל יש לו מרשם ורוצה שנבחר / יבחר מסגרת ונשלח לו את המשקפיים, או רוצה להזמין / לשלם / משקפיים במשלוח. מעביר אותו מיד לאיש מכירות (משימה דחופה + \"צריכים עזרה\" + התראה לצוות). קרא לזה ברגע שברור שהוא רוצה לקנות כך — גם אם לא ביקש נציג.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "מה הוא רוצה, בקצרה ובמילים שלו: מה לקנות, למי, סגנון / תקציב אם אמר, משלוח לאן" },
+        has_prescription: { type: "boolean", description: "יש לו מרשם (שלח / ישלח)" },
+      },
+      required: ["summary"],
+    },
   },
   {
     name: "note_for_staff",
@@ -1399,6 +1415,31 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       if (test) return { ok: true, test: true, note: "שיחת בדיקה — התור לא בוטל באמת" };
       const res = await deps.crm({ action: "cancel", via: input.channel, phone: st.phone, examId: String(args?.exam_id || "") });
       return { ok: true, cancelled: res.start ? showSlot(res.start) : undefined };
+    }
+    // Haim, 2026-12-19 — שחר בר wanted to buy: "choose me a frame, I'll send the prescription, send me the glasses";
+    // no exam, so nothing in the flow was for him and he ended up "לא רלוונטי". A ready buyer goes to a person now.
+    case "ready_to_buy": {
+      if (st.voice) return needsConfirmation(st, "voice", VOICE_ASK);
+      const summary = String(args?.summary || "").trim().slice(0, 600);
+      if (!summary) return { ok: false, error: "חסר תיאור קצר של מה הלקוח רוצה לקנות" };
+      if (!st.phone) {
+        return { ok: false, error: "עוד לא הועבר — אין לנו איך לחזור ללקוח. בקש בהודעה אחת את מספר הנייד שלו (ושמו אם אין), ואחרי link_customer_phone קרא שוב ל-ready_to_buy. options []." };
+      }
+      if (test) return { ok: true, test: true, note: "שיחת בדיקה — לא הועבר באמת למכירות" };
+      const said = st.userText.replace(/^🎤\s*/, "").trim().slice(0, 300);
+      const text = `🛒 לקוח מוכן לקנות (בלי בדיקה אצלנו) — ${summary}${args?.has_prescription ? " · יש לו מרשם" : ""}${said ? ` · כתב: "${said}"` : ""}. לחזור אליו בהקדם ולסגור את ההזמנה.`;
+      const note = await addNote({ agentId, botId, sessionId: input.sessionId, channel: input.channel, phone: st.phone, name: st.name, kind: "handoff", text });
+      st.notes.push(note);
+      // the handoff note above = "צריכים עזרה" + the staff alert; the CRM also opens a task for a person and moves the lead to sales
+      let crm: any = null;
+      if (deps.crm) {
+        crm = await deps.crm({ action: "ready_buyer", via: input.channel, phone: st.phone, name: st.name, summary, said, hasPrescription: !!args?.has_prescription }).catch((e) => {
+          console.warn("[BOT] ready_buyer failed:", e?.message);
+          return null;
+        });
+      }
+      if (deps.onNote && !crm?.ok) await deps.onNote(note).catch(() => {});
+      return { ok: true, note: "הועבר לאיש מכירות. אמור ללקוח בחום שהעברת את הפרטים לצוות המכירות ושמישהו יחזור אליו בהקדם כדי לסגור את ההזמנה; אם עוד לא שלח מרשם — בקש שישלח כאן צילום שלו. אל תמציא מחירים / זמני משלוח שלא כתובים בשכל." };
     }
     case "note_for_staff": {
       if (st.voice) return needsConfirmation(st, "voice", VOICE_ASK);
