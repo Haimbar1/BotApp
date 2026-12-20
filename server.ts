@@ -3810,10 +3810,11 @@ export async function createApp() {
     }
     let handoffNote = out.notes.filter((n) => n.kind === "handoff").map((n) => n.text).join(" · ") || undefined;
     const ts = Date.now();
-    const sent: { text: string; messageId?: string }[] = [];
+    const sent: { text: string; messageId?: string; imageUrl?: string }[] = [];
     for (const { payload, text } of answerToWhatsApp(msg.from, out)) {
       try {
-        sent.push({ text, messageId: await sendWhatsApp(msg.phoneNumberId, token, payload) });
+        // a picture's link goes to WhastAppSystem too, so the chat shows the picture (Haim, 2026-12-20)
+        sent.push({ text, messageId: await sendWhatsApp(msg.phoneNumberId, token, payload), ...(payload.type === "image" && payload.image?.link ? { imageUrl: String(payload.image.link) } : {}) });
       } catch (e: any) {
         console.error(`[WA] sending the bot's answer (${payload.type}) failed:`, e?.message);
         failure ||= `Meta (${payload.type}): ${e?.message || e}`;
@@ -3840,10 +3841,10 @@ export async function createApp() {
     }
     // in WhastAppSystem's inbox, like n8n's bot_reply (the handoff alert only when the bot handed over)
     await Promise.all([
-      ...sent.map(({ text, messageId }) =>
+      ...sent.map(({ text, messageId, imageUrl }) =>
         postJson(`${WA_SYSTEM_URL}/api/webhook`, {
           type: "bot_reply", phone: msg.from, name: msg.name || msg.from, text, phoneNumberId: msg.phoneNumberId,
-          ...(messageId ? { messageId } : {}), decided: true, ...(handoffNote ? { handoff: true, handoffNote } : {}),
+          ...(messageId ? { messageId } : {}), ...(imageUrl ? { imageUrl } : {}), decided: true, ...(handoffNote ? { handoff: true, handoffNote } : {}),
         }).catch((e) => console.warn("[WA] reporting the reply to WhastAppSystem failed:", e?.message))
       ),
       noteBrainFields(String(agent.id), {
