@@ -25,7 +25,7 @@ import {
   lookupBotIdByPhone,
   toIntlDigits,
 } from "./storage.js";
-import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
+import { tenantSecret, vaultSecrets, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
@@ -3622,6 +3622,23 @@ export async function createApp() {
             return { agentId: a.id, name: a.businessName || a.name || "", status: a.status || "", nativeWeb, booking };
           })
       );
+      // &number=<phone number id>: which business the portal gives the number to, per bot — written to
+      // the server's log only (business ids, number ids, times; no keys), never in the answer
+      const number = String(req.query.number || "").replace(/\D/g, "");
+      if (number) {
+        try {
+          const on = new Set(await whatsappAgentIds());
+          for (const a of readAgents()) {
+            const t = agentTenant(a);
+            const v = await vaultSecrets(t);
+            console.log(`[WA route] ${a.id} business ${t ?? "none"} (saved ${a.tenantId ?? "none"}) ${a.status || "no status"} switch ${on.has(String(a.id)) ? "on" : "off"} · own number ${a.whatsappConfig?.phoneNumberId || "-"} · portal: ${Object.keys(v).length} values, number ${v.META_PHONE_NUMBER_ID || "-"} (${v.META_WA_DISPLAY_PHONE || "?"}) borrowed from ${v.META_WA_BORROWED_FROM || "-"} chosen ${v.META_WA_NUMBER_AT || "?"}`);
+          }
+          const r = await whatsappRoute(number, "");
+          console.log(`[WA route] ${number} → ${r.agent?.id || "nobody"} (${r.mode})${r.lookupError ? ` ${r.lookupError}` : ""}`);
+        } catch (e: any) {
+          console.warn("[WA route] check failed:", e?.message || e);
+        }
+      }
       const switchedOn = await listSwitchedOnAgents().catch((e: any) => [`error: ${e?.message || e}`]);
       return res.json({ native: !!agent, stopped: botStopped(botId), botId, storage: storageMode(), matches, switchedOn });
     }
