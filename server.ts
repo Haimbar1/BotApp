@@ -28,7 +28,7 @@ import {
 import { tenantSecret, vaultSecrets, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
-import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
+import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
@@ -3459,11 +3459,12 @@ export async function createApp() {
   };
 
   async function turnFor(agent: any, channel: Channel, body: any, deadline?: number) {
-    const [brain, lessons, brainText, ai] = await Promise.all([
+    const [brain, lessons, brainText, ai, network] = await Promise.all([
       getBrain(String(agent.id)),
       listLessons(String(agent.id)),
       brainTextFor(agent),
       geminiFor(agentTenant(agent) || undefined),
+      channel === "fb_comment" ? null : networkFor(agent),
     ]);
     return runBotTurn(
       {
@@ -3483,7 +3484,7 @@ export async function createApp() {
         late: channel === "whatsapp" || channel === "test" ? body.late : undefined,
         resume: channel === "whatsapp" || channel === "test" ? body.resume : undefined,
       },
-      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent), branchBooking: branchFor(agent, true) }
+      { ai, crm: crmFor(agent), onNote: noteToCrm(agent), deadline, branch: branchFor(agent), branchBooking: branchFor(agent, true), network }
     );
   }
 
@@ -3499,19 +3500,47 @@ export async function createApp() {
       .map(([k, v]) => `יום ${days[Number(k)] ?? k}: ${String(v).trim()}`)
       .join("\n");
   }
+  // This branch and the network's others, from the CRM's list + the portal's branch cards — for networkSection.
+  // 5-minute copy per business; when it can't be read, the last one. null = the business is in no network.
+  const networks = new Map<string, { at: number; net: Network | null }>();
+  async function networkFor(agent: any): Promise<Network | null> {
+    const id = agentTenant(agent);
+    const crm = crmFor(agent);
+    if (!id || !crm) return null;
+    const hit = networks.get(id);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.net;
+    const read = async (): Promise<Network | null> => {
+      const list: { name: string; portalTenantId: number | null }[] = (await crm({ action: "branches" }))?.branches || [];
+      if (!list.length) return null;
+      const one = async (portalId: any, fallback: string) => {
+        const card = portalId ? await branchCard(portalId).catch(() => null) : null;
+        return { name: card?.branchName || fallback, address: card?.address || undefined, hours: card?.examHours || {} };
+      };
+      const [own, ...others] = await Promise.all([one(id, String(agent.businessName || agent.name || "שלנו")), ...list.map((b) => one(b.portalTenantId, b.name))]);
+      return { own, others };
+    };
+    try {
+      const net = await Promise.race([read(), new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), 6000))]);
+      networks.set(id, { at: Date.now(), net });
+      return net;
+    } catch (e: any) {
+      console.warn("[network] reading the branches failed:", e?.message);
+      networks.set(id, { at: Date.now() - 4 * 60_000, net: hit?.net ?? null }); // again in a minute
+      return hit?.net ?? null;
+    }
+  }
   function branchFor(agent: any, raw = false): ((name: string) => Promise<any>) | undefined {
     const crm = crmFor(agent);
     if (!crm) return undefined;
-    const norm = (x: string) => String(x || "").replace(/[\u0591-\u05C7"'`׳״\-–_.,()]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
     return async (name: string) => {
       const list: { name: string; portalTenantId: number | null }[] = (await crm({ action: "branches" }))?.branches || [];
       if (!list.length) return { ok: false, error: "העסק הזה לא חלק מרשת סניפים" };
-      const want = norm(name);
-      const hits = list.filter((b) => {
-        const n = norm(b.name);
-        return n.includes(want) || want.includes(n) || want.split(" ").some((w) => w.length > 2 && n.includes(w));
-      });
-      if (hits.length !== 1) return { ok: false, branches: list.map((b) => b.name), error: hits.length ? "כמה סניפים מתאימים — שאל את הלקוח איזה" : "לא נמצא סניף בשם הזה" };
+      const hits = matchBranch(list.map((b) => b.name), name).map((i) => list[i]);
+      if (!hits.length) {
+        const own = (await networkFor(agent))?.own.name;
+        if (own && matchBranch([own], name).length) return { ok: false, own: true, error: `${own} הוא הסניף שלנו — ענה לפי ההנחיות שלך, ולתורים get_available_slots` };
+      }
+      if (hits.length !== 1) return { ok: false, branches: list.map((b) => b.name), error: hits.length ? "כמה סניפים מתאימים — שאל את הלקוח איזה" : "לא נמצא סניף בשם הזה. אלה הסניפים האחרים שלנו (branches) — הצע את הקרוב ללקוח" };
       const b = hits[0];
       const found = b.portalTenantId ? await businessBot(String(b.portalTenantId)) : null;
       // A branch with no bot of its own (Haim, 2026-12-15 — שלומי is run by אמירים' team and answered by
@@ -4833,13 +4862,9 @@ export async function createApp() {
     const [lessons, brainText] = await Promise.all([listLessons(agent.id), brainTextFor(agent)]);
     // The network's other branches (Haim, 2026-12-05 — the אמירים voice bot said there is no פרדס חנה branch;
     // any branch, including ones added later — שלומי soon): from the CRM's list, so no business needs a note.
-    const crm = crmFor(agent);
-    const names: string[] = crm
-      ? ((await crm({ action: "branches" }).catch(() => null))?.branches || []).map((b: any) => String(b?.name || "").trim()).filter(Boolean)
-      : [];
-    const branchesSection = names.length
-      ? `# סניפים נוספים ברשת\nיש לנו גם סניפים מלאים נוספים: ${names.join(", ")}. כשהלקוח שואל על סניף אחר, איפה הוא, מתי פתוח שם או רוצה לקבוע שם — קוראים לכלי branch_info עם שם הסניף ועונים לפי מה שחזר. לא אומרים שאין סניף או שאין שם פעילות בלי לבדוק עם הכלי. כשהלקוח אומר שרחוק לו, שלא נוח לו להגיע או כל דבר אחר על המיקום — מציעים לו כאפשרות נוספת את הסניפים האלה (${names.join(", ")}), עם הכתובת והימים מ-branch_info, ושואלים אם אחד מהם נוח לו יותר.`
-      : "";
+    // The same section the chat bot gets (networkSection): each branch's address and days, and when to offer it.
+    const net = await networkFor(agent);
+    const branchesSection = net ? networkSection(net, true) : "";
     res.json({
       agentId: agent.id,
       botName: agent.name || "",

@@ -138,3 +138,12 @@ every Tuesday per its card, and the bot said there are no aid days): `branch_inf
 `opening_hours` and a note that an "aid day / open day" there is its regular opening day; the network bot's own
 `brain.events` are not given to it; and `eventsSection(…, hasBranches)` tells the bot to call `branch_info`
 before answering "no date planned" about an aid day / visit in a place that may be a branch.
+
+**The network's branches — one section for every bot** (Haim, 2026-12-24 — "all of them should speak the same
+language"): `networkSection` in `botEngine.ts` lists this branch and every other one (address, exam days / hours
+live from the portal cards, towns nearby — `BRANCH_AREAS`), when to offer another branch by ourselves (the customer
+lives nearer to it, it's far, the days don't suit) and how to book there. `networkFor` in `server.ts` builds it
+(5-minute copy; null = no network, nothing added); the chat bot gets it in `systemPrompt`, נועה in
+`/api/crm/voice-prompt`. Change the rules there only — never a second wording in one of the bots. Its lines must not
+look like "- יום X: …" (the CRM reads this branch's own week from such lines). `matchBranch` = which branch the
+customer named ("בשלומי", "שלומית"); the CRM has the same rule in `server/branchNames.ts`.

@@ -61,6 +61,78 @@ export interface TurnInput {
   weather?: WeatherDay[] | null;
 }
 
+// ---------- the network's branches, for every bot in the same words (Haim, 2026-12-24) ----------
+// He told נועה he moved near שלומי and she said "we have no branch there". Both the chat bot (systemPrompt) and
+// the voice bot (/api/crm/voice-prompt) get this one section: every branch with its address and exam hours, live
+// from the portal's branch cards, and when to offer another branch.
+export interface NetworkBranch {
+  name: string; // "שלומי"
+  address?: string;
+  hours: Record<string, string>; // exam hours by weekday, "0" = Sunday
+}
+export interface Network {
+  own: NetworkBranch;
+  others: NetworkBranch[];
+}
+
+// Towns each branch is the natural one for — a hint; the model's own geography covers the rest
+const BRANCH_AREAS: [RegExp, string][] = [
+  [/שלומי/, "מעלות-תרשיחא, נהריה, כפר ורדים, מעיליא, חורפיש, עכו, ויישובי הגליל המערבי"],
+  [/אמירים/, "כרמיאל, צפת, מירון, ראש פינה, חצור הגלילית, קריית שמונה, טבריה, משגב, סכנין, ויישובי הגליל העליון והתחתון"],
+  [/פרדס חנה|כרכור/, "חדרה, חריש, זכרון יעקב, בנימינה, אור עקיבא, קיסריה, נתניה, עמק חפר, יקנעם, ואדי ערה, והשרון"],
+];
+
+// "רביעי 12:00-18:00, חמישי 12:00-18:00" — on one line, never "- יום X: …": the CRM reads this branch's own
+// week from lines of that shape (parseHoursSection)
+const branchDays = (hours: Record<string, string>) =>
+  Object.entries(hours || {})
+    .filter(([, v]) => String(v || "").trim())
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([d, v]) => `${DAY_NAMES[Number(d)] ?? d} ${String(v).trim()}`)
+    .join(", ");
+
+export function networkSection(net: Network, voice: boolean): string {
+  if (!net.others.length) return "";
+  const line = (b: NetworkBranch, own: boolean) => {
+    const area = BRANCH_AREAS.find(([re]) => re.test(b.name))?.[1];
+    return `* סניף ${b.name}${own ? " (הסניף שלנו, שבו השיחה הזו)" : ""} | כתובת: ${b.address || "לבדוק עם branch_info"} | ימי ושעות בדיקה: ${branchDays(b.hours) || "לבדוק עם branch_info"}${area ? ` | קרוב למשל ל: ${area}` : ""}`;
+  };
+  const names = net.others.map((b) => b.name).join(", ");
+  return [
+    `# הסניפים של הרשת — ${net.others.length + 1} סניפים (גובר על כל דבר אחר שכתוב בהנחיות על סניפים)`,
+    line(net.own, true),
+    ...net.others.map((b) => line(b, false)),
+    "כולם סניפים מלאים, פעילים ופתוחים קבוע של אותה רשת. לעולם לא אומרים על אחד מהם שהוא לא שלנו, שאין לנו סניף שם או באזור שלו, או שהוא רק לאירועים — גם אם כלי נכשל.",
+    "",
+    "## מתי מציעים סניף אחר — ביוזמתנו, בלי לחכות שהלקוח ישאל",
+    "- הלקוח אומר איפה הוא גר / עובד / נמצא (או שהעיר שלו כתובה במה שידוע עליו), וסניף אחר קרוב אליו יותר: מציעים מיד את הקרוב, עם הימים שלו. לדוגמה, \"אני ממעלות\" — \"יש לנו סניף בשלומי, קרוב למעלות, והוא פתוח בימי שלישי. לבדוק שם מועד?\" (הימים — תמיד מהרשימה למעלה).",
+    "- הלקוח אומר שרחוק לו, שאין לו איך להגיע, שהמקום לא נוח, או שהימים והשעות של הסניף שלנו לא מתאימים לו: לפני שמוותרים מציעים את שני הסניפים האחרים. אם לא ידוע איפה הוא גר — שואלים מאיזה אזור הוא, ומציעים קודם את הקרוב.",
+    "- הלקוח לא רוצה להגיע מכל סיבה אחרת שסניף אחר יכול לפתור — מציעים פעם אחת לפני שנפרדים.",
+    "- לפי הידע שלך על המפה של ישראל: קודם הסניף הקרוב ביותר, ואם הימים שלו לא מתאימים — הבא בתור. לא ממציאים זמן נסיעה או מרחק מדויק. מי שרחוק מכל הסניפים — אומרים בכנות איפה הם, ולא לוחצים.",
+    "- הלקוח כבר בחר סניף, או שהסניף שלנו הוא הקרוב אליו ומתאים לו: לא מציעים אחר. סירב לסניף — לא מציעים אותו שוב.",
+    `## איך קובעים שם`,
+    `- קובעים בעצמנו, באותה שיחה: branch_free_slots עם שם הסניף (${names}), מציעים מועדים שחזרו, ואחרי "כן" מפורש למועד ולסניף — branch_book. free_slots / get_available_slots / move_appointment הם רק ליומן של הסניף שלנו. פרטים נוספים על סניף — branch_info.`,
+    "- הימים של כל סניף הם שלו: יום שהסניף שלנו סגור בו יכול להיות פתוח בסניף אחר, ולהפך. תמיד אומרים את שם הסניף יחד עם היום והשעה, כדי שלא יהיה בלבול לאן מגיעים.",
+    "- יש ללקוח תור אצלנו והוא עובר לסניף אחר: קודם קובעים שם, ורק אחרי שנקבע שואלים אם לבטל את הישן (cancel_appointment).",
+    "- הכלי לא הצליח (ok:false): אומרים שנציג יחזור לתאם בסניף הזה, ומציעים transfer_to_branch. אומרים שנקבע או הועבר רק אחרי ok:true.",
+    voice
+      ? "- בשיחה אומרים את זה במשפט אחד קצר, סניף אחד בכל פעם, שעות וימים במילים."
+      : "- בכפתורים (options): \"📅 לקבוע ב<שם הסניף>\" לכל סניף שמוצע, ועוד הסניף שלנו.",
+  ].join("\n");
+}
+
+// Which branch the customer means: "בשלומי" / "סניף שלומי" / "האופטיקה החברתית שלומי" → שלומי. The words every
+// branch's name shares don't count (they used to match all of them). Indexes of the best matches.
+const BRANCH_COMMON = new Set(["האופטיקה", "אופטיקה", "החברתית", "חברתית", "הטובה", "טובה", "סניף", "הסניף", "בסניף", "לסניף", "מהסניף", "מושב", "רשת"]);
+export function matchBranch(names: string[], asked: string): number[] {
+  const words = (x: string) =>
+    String(x || "").replace(/[\u0591-\u05C7]/g, "").replace(/["'`׳״\-–—_.,()]/g, " ").toLowerCase().split(/\s+/).filter((w) => w.length > 2 && !BRANCH_COMMON.has(w));
+  const want = words(asked).map((w) => [w, ...(/^[בלמהוש]/.test(w) && w.length > 3 ? [w.slice(1)] : [])]);
+  const score = names.map((n) => words(n).filter((t) => want.some((vs) => vs.some((v) => v.startsWith(t) || (v.length > 3 && t.startsWith(v))))).length);
+  const best = Math.max(0, ...score);
+  return best ? score.flatMap((x, i) => (x === best ? [i] : [])) : [];
+}
+
 export interface TurnDeps {
   ai: GoogleGenAI | null;
   crm: CrmCaller | null; // null = the business has no CRM link (no portal business / no shared secret)
@@ -77,6 +149,8 @@ export interface TurnDeps {
   // only transferred him to a rep. Like the voice bot: the other branch's booking hours + calendar ({ ok, name, brain, crm }),
   // so the bot checks / books there itself.
   branchBooking?: (name: string) => Promise<any>;
+  // this branch and the network's other ones (names, addresses, exam hours — the portal's branch cards); null = no network
+  network?: Network | null;
 }
 
 export interface TurnResult {
@@ -676,7 +750,7 @@ function bookingName(given: unknown, st: TurnState): string {
   return known[0] || "לקוח";
 }
 
-function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { firstToday: boolean; profileName: string; lastChatAt: string; hasBranches?: boolean }): string {
+function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { firstToday: boolean; profileName: string; lastChatAt: string; hasBranches?: boolean; network?: Network | null }): string {
   const now = israelNow();
   const qa = input.brain.qa.filter((x) => x.q.trim() && x.a.trim() && !EVENT_DATE_LINE(`${x.q} ${x.a}`));
   const lessons = input.lessons.filter((l) => l.active);
@@ -781,10 +855,9 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     comment
       ? ""
       : "- סניפים אחרים ברשת: כל סניף הוא סניף מלא, בדיוק כמו שלנו — עם בדיקות, משקפיים, שעות וכתובת משלו. כשהלקוח שואל על סניף אחר (למשל פרדס חנה-כרכור) או על שעות / אירועים / כתובת שם — קרא ל-branch_info וענה לפי מה שחזר ממנו: הכתובת, השעות, האירועים והקישור לקביעת תור שם. לעולם אל תגיד שהסניף הוא \"רק לאירועים / ימי פתיחה\" ואל תפנה את הלקוח לסניף שלנו במקומו אלא אם ביקש. רוצה לקבוע שם בדיקה — קבע לו בעצמך, כמו אצלנו: branch_free_slots עם שם הסניף, ואחרי שבחר ואישר — branch_book (בשאלת האישור כתוב את שם הסניף). את הקישור של אותו סניף תן רק אם הכלים לא מצליחים לקבוע שם או שהלקוח מבקש לקבוע לבד. כשהלקוח אומר שהוא צריך / מעדיף / גר ליד סניף אחר, או שקבע שם (למשל \"אני מהצפון וקבעתי באמירים\", \"אני צריכה את אמירים, לא פרדס חנה\") — אל תסבך ואל תעביר לנציג: קרא ל-branch_free_slots עם שם הסניף (אם יש לו שם כבר תור — אשר לו אותו; אחרת הצע מועדים), ואחרי שבחר ואישר — branch_book (בשאלת האישור כתוב את שם הסניף). אם יש לו תור אצלנו שנקבע בטעות בסניף הלא נכון — אחרי שהתור החדש נקבע שאל אם לבטל אותו (cancel_appointment). כשלא ברור באיזה סניף הלקוח רוצה (או שהסניף שאליו פנה רחוק ממנו) — שאל ושים בכפתורים (options) סניף לכל כפתור, בצורה \"📅 לקבוע ב<שם הסניף>\" (הסניף שלנו ועוד הסניפים מהכלי); לחיצה על כפתור = בחירת הסניף, ואז branch_free_slots לאותו סניף (או get_available_slots לסניף שלנו). רק אם הכלים מחזירים שאי אפשר לקבוע שם אוטומטית — transfer_to_branch (צריך מספר נייד — אם אין, בקש), והודע \"העברתי את הפנייה לסניף X, נציג משם יחזור אליך\". גם אם הלקוח מבקש שנציג מהסניף האחר יחזור אליו, או שאין לך תשובה — transfer_to_branch. אל תציע את זה מעצמך כשאתה יודע לענות.",
-    // Haim, 2026-12-18: "it's far for me" (any wording about the location) -> offer the network's other branches
-    comment
-      ? ""
-      : "- הלקוח אומר שרחוק לו / לא נוח לו להגיע / גר באזור אחר / אין לו איך להגיע / שאל איפה זה ונשמע שזה לא קרוב אליו (כל ניסוח שקשור למיקום): לפני כל דבר אחר הצע לו כאפשרות נוספת את הסניפים האחרים של הרשת — פרדס חנה-כרכור ושלומי (וגם אמירים, כשאתה לא הבוט של אמירים; את הסניף שלך עצמו אל תציע כאפשרות נוספת). קרא ל-branch_info לכל סניף כזה כדי לתת כתובת וימי פתיחה נכונים, ושים בכפתורים (options) \"📅 לקבוע ב<שם הסניף>\" לכל סניף ועוד הסניף שלנו. בחר — branch_free_slots ואז branch_book כרגיל. רק אם גם זה לא מתאים לו — הכלל הבא (mark_not_relevant).",
+    // Haim, 2026-12-18 / 2026-12-24: far for them, lives elsewhere, or this branch doesn't suit → the network's other
+    // branches, by the same rules as the voice bot (networkSection)
+    comment || !ctx.network ? "" : networkSection(ctx.network, false),
     // Haim, 2026-11-08: a customer who decided not to come goes to "לא רלוונטי" with the reason
     comment
       ? ""
@@ -1834,7 +1907,7 @@ export async function runBotTurn(input: TurnInput, deps: TurnDeps): Promise<Turn
       const res = await generate(deps.ai, {
         contents,
         config: {
-          systemInstruction: systemPrompt(input, st.customer, st.phone, { firstToday, profileName: String(input.name || conv?.name || "").trim(), lastChatAt: conv?.messages?.at(-1)?.at || "", hasBranches: !!deps.branch }),
+          systemInstruction: systemPrompt(input, st.customer, st.phone, { firstToday, profileName: String(input.name || conv?.name || "").trim(), lastChatAt: conv?.messages?.at(-1)?.at || "", hasBranches: !!deps.branch, network: deps.network }),
           // in a public comment nothing personal happens — no phone, no calendar; only a note for the staff
           tools: [{ functionDeclarations: input.channel === "fb_comment" ? TOOLS.filter((t) => t.name === "note_for_staff") : TOOLS }],
           temperature: 0.4,
@@ -2236,7 +2309,7 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       if (!branch) return { ok: false, say_instead: "לאיזה סניף התכוונת?" };
       if (!branchLookup) return { ok: false, say_instead: "נציג יחזור אליך עם הפרטים על הסניף" };
       const r = await branchLookup(branch);
-      if (!r?.ok) return { ok: false, branches: r?.branches, say_instead: r?.error || "נציג יחזור אליך עם הפרטים על הסניף" };
+      if (!r?.ok) return { ok: false, branches: r?.branches, say_instead: "נציג יחזור אליך עם הפרטים על הסניף", note: r?.own ? "זה הסניף שלנו — לענות לפי ההנחיות" : "הבדיקה נכשלה — זה לא אומר שאין סניף כזה. הסניפים של הרשת והימים שלהם כתובים בהנחיות." };
       return {
         ok: true,
         branch: r.branch,
