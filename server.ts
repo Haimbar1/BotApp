@@ -25,7 +25,7 @@ import {
   lookupBotIdByPhone,
   toIntlDigits,
 } from "./storage.js";
-import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForVaultPhone, agentsBorrowingPhone, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
+import { tenantSecret, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose } from "./botEngine.js";
@@ -1956,20 +1956,18 @@ export async function createApp() {
   // (metadata.phone_number_id) or ?displayPhoneNumber= (metadata.display_phone_number).
   // The phone number id → botId mapping is kept in Postgres (table botapp_phone_bot_map, see
   // storage.ts) and checked first; the reply always says which bot it is (botId).
-  // The agent a WhatsApp business number belongs to: the stored phone → bot mapping first, then the
-  // agents' own WhatsApp settings, last a number entered only in the portal vault (that business's
-  // agent — if it has several, the one with a WhatsApp connection of its own; else ambiguous).
+  // The agent a WhatsApp business number belongs to: the business the portal gives the number to
+  // (pickNumberAgent when it has several bots); only for a number no business has in the portal, the
+  // stored phone → bot mapping and then the agents' own WhatsApp settings.
   async function agentForNumber(phoneNumberId: string, displayPhone: string): Promise<{ agent: any; ambiguous?: any[] }> {
     const allAgents = readAgents();
     const findByBotId = (id: string) => allAgents.find((a: any) => a.botId === id || a.id === id);
     let agent: any = null;
-    // a number lent in the portal to another business answers there (its agent with a connection first)
-    const borrowers = await agentsBorrowingPhone(allAgents, phoneNumberId);
-    if (borrowers.length) {
-      const connected = borrowers.filter((a: any) => a.whatsappConfig);
-      if (borrowers.length === 1) return { agent: borrowers[0] };
-      if (connected.length === 1) return { agent: connected[0] };
-      return { agent: null, ambiguous: borrowers };
+    // the portal first: the business it gives this number to answers it, whatever is stored here
+    const owners = await agentsForPortalNumber(allAgents, phoneNumberId);
+    if (owners.length) {
+      const picked = pickNumberAgent(owners, phoneNumberId, new Set(await whatsappAgentIds().catch(() => [] as string[])));
+      return picked ? { agent: picked } : { agent: null, ambiguous: owners };
     }
     const mappedBotId = await lookupBotIdByPhone(phoneNumberId, displayPhone);
     if (mappedBotId) agent = findByBotId(mappedBotId);
@@ -1979,13 +1977,6 @@ export async function createApp() {
     if (!agent && displayPhone) {
       agent = allAgents.find((a: any) => toIntlDigits(a.whatsappConfig?.phoneNumber) === displayPhone)
         || allAgents.find((a: any) => a.whatsappConfig?.phoneNumberId && toIntlDigits(a.ownerPhone) === displayPhone);
-    }
-    if (!agent && phoneNumberId) {
-      const candidates = await agentsForVaultPhone(allAgents, phoneNumberId);
-      const connected = candidates.filter((a: any) => a.whatsappConfig);
-      if (candidates.length === 1) agent = candidates[0];
-      else if (connected.length === 1) agent = connected[0];
-      else if (candidates.length > 1) return { agent: null, ambiguous: candidates };
     }
     return { agent };
   }

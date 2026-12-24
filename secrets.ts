@@ -9,7 +9,8 @@ import jwt from "jsonwebtoken";
 
 const PORTAL_URL = process.env.PORTAL_URL || "https://portal.smartesek.com";
 const SHARED_FALLBACK_KEYS = new Set(["GEMINI_API_KEY"]);
-const CACHE_MS = 5 * 60 * 1000;
+// Short, so a change in the portal takes effect within a minute (Haim, 2026-12-24)
+const CACHE_MS = 60 * 1000;
 
 const cache = new Map<string, { at: number; secrets: Record<string, string> }>();
 
@@ -137,32 +138,41 @@ export async function effectiveWhatsappConfig(agent: any): Promise<any> {
   return config;
 }
 
-// The agents of a business that borrows this number from another business in the portal — they
-// answer on it, before the lender's agents (the phone → bot map still names the lender's).
-export async function agentsBorrowingPhone(allAgents: any[], phoneNumberId: string): Promise<any[]> {
+// The agents of the business the portal gives this WhatsApp number to — the portal decides, before
+// anything stored here (Haim, 2026-12-24: the number moved to another business in the portal and the
+// old business's bot, which still had it in its own settings, kept getting its messages). A business
+// that borrows the number there wins over its lender; the same number in two businesses → the one
+// that chose it last (META_WA_NUMBER_AT), but the optics' own number is never taken by another
+// business's copy of it. [] = no business has it in the portal.
+export async function agentsForPortalNumber(allAgents: any[], phoneNumberId: string): Promise<any[]> {
   if (!phoneNumberId) return [];
-  const tenants = Array.from(new Set(allAgents.map((a) => (a?.tenantId != null ? String(a.tenantId) : "")))).filter(Boolean);
-  for (const t of tenants) {
-    const v = await vaultSecrets(t);
-    if (v.META_WA_BORROWED_FROM && String(v.META_PHONE_NUMBER_ID || "").trim() === phoneNumberId) {
-      return allAgents.filter((a) => String(a?.tenantId ?? "") === t);
-    }
-  }
-  return [];
+  // the original optics bot was made before the portal and may carry no business
+  const tenantOf = (a: any) =>
+    a?.tenantId != null ? String(a.tenantId) : a?.id === "agent_bot_generic_252" || a?.botId === "bot_generic_252" ? ORIGINAL_TENANT : "";
+  const tenants = Array.from(new Set(allAgents.map(tenantOf))).filter(Boolean);
+  const vaults = await Promise.all(tenants.map(async (t) => ({ t, v: await vaultSecrets(t) })));
+  const owner = vaults
+    .filter(({ v }) => String(v.META_PHONE_NUMBER_ID || "").trim() === phoneNumberId)
+    .sort((a, b) =>
+      Number(!!b.v.META_WA_BORROWED_FROM) - Number(!!a.v.META_WA_BORROWED_FROM) ||
+      Number(b.t === ORIGINAL_TENANT) - Number(a.t === ORIGINAL_TENANT) ||
+      String(b.v.META_WA_NUMBER_AT || "").localeCompare(String(a.v.META_WA_NUMBER_AT || ""))
+    )[0];
+  return owner ? allAgents.filter((a) => tenantOf(a) === owner.t) : [];
 }
 
-// The agents of the business whose portal vault holds this WhatsApp phone number id — for a number
-// entered only in the portal ("מזהים וחיבורים"), which the phone → bot map (built from the agents'
-// own settings) doesn't know.
-export async function agentsForVaultPhone(allAgents: any[], phoneNumberId: string): Promise<any[]> {
-  if (!phoneNumberId) return [];
-  const tenants = Array.from(new Set(allAgents.map((a) => (a?.tenantId != null ? String(a.tenantId) : "")))).filter(Boolean);
-  for (const t of tenants) {
-    if (String((await vaultSecrets(t)).META_PHONE_NUMBER_ID || "").trim() === phoneNumberId) {
-      return allAgents.filter((a) => String(a?.tenantId ?? "") === t);
-    }
-  }
-  return [];
+// Which of the business's bots answers its number: a working one ("Not Active" last), then the one
+// whose own settings name this number, then one whose WhatsApp switch is on, then one with a WhatsApp
+// connection. null = two bots are equally fitting.
+export function pickNumberAgent(agents: any[], phoneNumberId: string, switchedOn: Set<string>): any | null {
+  const score = (a: any) =>
+    (String(a?.status || "").trim() === "Not Active" ? 0 : 8) +
+    (String(a?.whatsappConfig?.phoneNumberId || "").trim() === phoneNumberId ? 4 : 0) +
+    (switchedOn.has(String(a?.id)) ? 2 : 0) +
+    (a?.whatsappConfig ? 1 : 0);
+  const ranked = agents.map((a) => ({ a, s: score(a) })).sort((x, y) => y.s - x.s);
+  if (!ranked.length || (ranked[1] && ranked[1].s === ranked[0].s)) return null;
+  return ranked[0].a;
 }
 
 // BotApp's shared demo number (050-672-5398, the "test the bot I created" number) is no business's

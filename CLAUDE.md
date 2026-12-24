@@ -8,6 +8,16 @@ allowed. If the session has to start on a `claude/...` branch, merge it into `ma
 in the same step as the branch push, so no change is ever left unmerged. Don't open a pull request
 unless asked.
 
+## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)
+
+He changed פרדס חנה's number in the portal and its messages kept going to an old bot: `agentForNumber` read the
+stored phone → bot map (built from the agents' own `whatsappConfig`) before the portal. Now `agentsForPortalNumber`
+(secrets.ts) comes first — borrower, then the optics for its own number, then the business that chose the number
+last (`META_WA_NUMBER_AT` from the portal's `/api/sso/secrets`) — and `pickNumberAgent` picks among that business's
+bots; the map / own settings only for a number no business has in the portal. Vault cache = 1 minute.
+WhastAppSystem's `tenantForIncomingNumber` follows the same rule before its registry. Never put a stored copy
+before the portal again.
+
 ## A branch's hours live only in the portal's "כרטיס סניף" (Haim, 2026-12-15)
 
 For a bot of a portal business (`agent.tenantId`), `brain.booking.hours` and `brain.booking.link` come from the
