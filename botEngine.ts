@@ -1458,7 +1458,7 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
           // our 20s — the bot reported a failure, opened a "couldn't book" task and later booked a second exam.
           // A timeout isn't a refusal: look at the calendar before saying it failed.
           const landed = /abort|timeout|timed out/i.test(String(e?.message || e))
-            ? await deps.crm({ action: "customer", phone: bookPhone }).then(
+            ? await deps.crm({ action: "customer", phone: bookPhone, fresh: true }).then(
                 (c: any) => ((c?.upcomingExams || []) as { id: string; start: string }[]).find((x) => String(x.start || "").slice(0, 16) === start),
                 () => undefined
               )
@@ -2294,8 +2294,10 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
   const hoursFor = (d: string) => dayHours(brain, d).hours;
   // the exam the call is about (the CRM's {{exam_id}}), else the customer's next one
   let customerCard: any = null;
-  const theExam = async () => {
-    const c = phone ? await crm({ action: "customer", phone }) : null;
+  // `fresh` = the calendar as it is now: the CRM's usual copy can be a minute old, and an exam booked a moment ago
+  // in this same call isn't in it
+  const theExam = async (fresh = false) => {
+    const c = phone ? await crm({ action: "customer", phone, ...(fresh ? { fresh: true } : {}) }) : null;
     customerCard = c;
     const list = (c?.upcomingExams || []) as { id: string; start: string }[];
     const wanted = String(args?.exam_id || "").trim();
@@ -2441,7 +2443,18 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
           note: `הלקוח אמר ${said} אבל start הוא ${start.slice(11, 16)}. לקרוא ל-free_slots עם around=${said}, ואם nearest.exact הוא false — להגיד ללקוח שהשעה לא פנויה ולשאול על ה-nearest. לא לקבוע שעה אחרת בלי שהלקוח אמר כן לשעה הזו.`,
         };
       }
-      const exam = await theExam();
+      let exam = await theExam(true);
+      const sameTime = (x?: { start: string }) => !!x && String(x.start || "").slice(0, 16) === start;
+      // Haim, 2026-12-24 (מחמוד) — he spoke while נועה was booking, so ElevenLabs dropped the tool's answer, but the
+      // booking went through; she tried again, met HIS OWN exam and told him the time was taken. The customer's own
+      // exam at that time = it is booked, never "taken" and never a failure.
+      const alreadyBooked = () => ({
+        ok: true,
+        already_booked: true,
+        say: `התור קבוע ל${spokenSlot(start)}.`,
+        note: "התור הזה כבר רשום ביומן על שם הלקוח (הקביעה הצליחה). לאשר לו את המועד, לא להגיד שהשעה תפוסה או שהייתה בעיה, ולא לקבוע שוב.",
+      });
+      if (sameTime(exam)) return alreadyBooked();
       // No exam on the calendar (Haim, 2026-12-02 — נועה told הילה דביר "booked Thursday 12:00" and nothing was
       // written: the agent has no booking tool, and this one answered "no exam"): the customer has no exam, so
       // this books a new one at that time, with the same checks.
@@ -2475,6 +2488,11 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
           if (!f.clash) { len = m; ({ inHours, clash } = f); break; }
         }
       }
+      if (clash) {
+        // taken a moment after we looked — by this customer's own booking that was still on its way?
+        const again = await theExam(true).catch(() => undefined);
+        if (sameTime(again)) return alreadyBooked();
+      }
       if (!inHours || start < soon || clash) {
         return {
           ok: false,
@@ -2484,11 +2502,30 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       }
       if (!exam) {
         const rawName = String(customerCard?.name || customerCard?.lead?.name || args?.customer_name || "").trim();
-        const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: len });
-        if (!booked || booked.ok === false) return { ok: false, say_instead: "לא הצלחנו לרשום את התור ביומן — הצוות יחזור לתאם", reason: "book-failed" };
-        return { ok: true, say: `התור נקבע ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
+        let failed = "";
+        try {
+          const booked = await crm({ action: "book", via: "voice", phone, name: rawName || "לקוח", start, minutes: len });
+          if (!booked || booked.ok === false) failed = String(booked?.error || "book-failed");
+        } catch (e: any) {
+          failed = String(e?.message || e);
+        }
+        if (!failed) return { ok: true, say: `התור נקבע ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
+        // no answer in time, or a refusal because an earlier try of this call did book — the calendar decides
+        const landed = await theExam(true).catch(() => undefined);
+        if (sameTime(landed)) return alreadyBooked();
+        if (!landed) {
+          console.warn(`[voice tools] book ${start} failed:`, failed);
+          return { ok: false, say_instead: "לא הצלחנו לרשום את התור ביומן — הצוות יחזור לתאם", reason: "book-failed" };
+        }
+        exam = landed; // booked at another time a moment ago → moved to the one said now (below)
       }
-      const res = await crm({ action: "move", via: "voice", phone, examId: exam.id, start });
+      let res: any;
+      try {
+        res = await crm({ action: "move", via: "voice", phone, examId: exam.id, start });
+      } catch (e: any) {
+        if (sameTime(await theExam(true).catch(() => undefined))) return alreadyBooked();
+        throw e;
+      }
       return { ok: true, say: `התור הועבר מ${spokenSlot(res?.previousStart || exam.start)} ל${spokenSlot(start)}. תישלח הודעת אישור בוואטסאפ.` };
     }
     case "cancel_appointment": {
