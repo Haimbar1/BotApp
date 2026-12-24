@@ -26,6 +26,12 @@ export interface BranchCard {
   bookingLink: string;
 }
 
+// How long an exam is in the optics' branches (portal: 1 אמירים, 5 פרדס חנה, 6 שלומי) — always 20 minutes (Haim,
+// 2026-12-24: נועה booked 11:30 in שלומי, which opens at 10:00; the bots' own setting said otherwise). It wins over
+// the number stored on the bot; any other business keeps its own.
+const FIXED_SLOT_MINUTES: Record<string, number> = { "1": 20, "5": 20, "6": 20 };
+export const fixedSlotMinutes = (tenantId: string | number | null | undefined): number | undefined => FIXED_SLOT_MINUTES[String(tenantId ?? "").trim()];
+
 const cache = new Map<string, { at: number; card: BranchCard | null }>();
 const lastGood = new Map<string, BranchCard>();
 

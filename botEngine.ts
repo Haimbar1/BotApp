@@ -416,6 +416,17 @@ export function slotLength(booking: BookingHours, busy: { start: string; end: st
   return step;
 }
 
+// Appointments start every `slotMinutes` from the opening hour — 10:00, 10:20, 10:40… never 11:30 (Haim, 2026-12-24:
+// נועה booked 11:30 in שלומי; a time between two slots spoils both). Checked wherever a bot books or moves. A business
+// with long slots (over GAP_MINUTES) is not held to it: there a freed gap between the slots is offered on purpose.
+export function offGrid(booking: Pick<BookingHours, "slotMinutes">, hours: string, start: string): boolean {
+  const step = Math.max(10, Number(booking.slotMinutes) || 30);
+  if (step > GAP_MINUTES) return false;
+  const t = toMinutes(start.slice(11, 16));
+  const open = ranges(hours).find(([a, b]) => t >= a && t < b);
+  return !!open && (t - open[0]) % step !== 0;
+}
+
 export function freeSlots(
   booking: BookingHours,
   busy: { start: string; end: string }[],
@@ -439,7 +450,7 @@ export function freeSlots(
       }
       // a gap right after an exam (or a cancelled exam's slot) that the grid misses
       const gap = Math.min(GAP_MINUTES, step);
-      for (const x of busy) {
+      for (const x of step > GAP_MINUTES ? busy : []) {
         if (x.end.slice(0, 10) !== date) continue;
         const t = toMinutes(x.end.slice(11, 16));
         if (t < a || t + gap > b) continue;
@@ -1373,6 +1384,10 @@ async function runTool(name: string, args: any, input: TurnInput, deps: TurnDeps
       const sameDayMove =
         name === "reschedule_appointment" &&
         !!(st.customer?.upcomingExams || []).find((x: any) => String(x.id) === String(args?.exam_id || "") && String(x.start || "").slice(0, 10) === start.slice(0, 10));
+      if (offGrid(input.brain.booking, dayHours(input.brain, start.slice(0, 10)).hours, start)) {
+        st.bookAsked = true;
+        return { ok: false, error: `התורים נקבעים כל ${input.brain.booking.slotMinutes} דקות משעת הפתיחה, ולכן אין תור בדיוק ב-${start.slice(11, 16)}. עוד לא נקבע כלום — קרא לכלי המועדים הפנויים והצע את המועדים הקרובים לשעה הזו.` };
+      }
       const r = await deps.crm({ action: "busy", from: start.slice(0, 10), to: start.slice(0, 10) });
       const slotFree = freeSlots(input.brain.booking, r?.busy || [], start.slice(0, 10), 1, (d) => dayHours(input.brain, d).hours).includes(start);
       if (!sameDayMove && !freeSlots(input.brain.booking, r?.busy || [], start.slice(0, 10), 1, (d) => dayHours(input.brain, d).hours).includes(start)) {
@@ -2223,6 +2238,7 @@ export function voiceHoursSection(brain: Pick<BotBrain, "booking" | "events" | "
   return [
     "# שעות קבלה לבדיקות ותור אחרון (מהמערכת — גובר על כל שעה אחרת שכתובה למעלה)",
     `כל בדיקה נמשכת ${step} דקות, ולכן התור האחרון ביום הוא ${step} דקות לפני סגירה — לא לפני ולא אחרי.`,
+    ...(step <= GAP_MINUTES ? [`תורים מתחילים רק כל ${step} דקות משעת הפתיחה (פתיחה ב-10:00 = ${[0, 1, 2, 3].map((i) => fromMinutes(600 + i * step)).join(", ")}…). ביקשו שעה שבאמצע — להציע את התור הקרוב אליה, לא לקבוע בשעה שבאמצע.`] : []),
     ...week,
     ...(special.length ? ["ימים בשבועיים הקרובים שבהם השעות שונות:", ...special] : []),
     "- התור האחרון חל רק על בדיקות ראייה. לקוח שבא לאסוף משקפיים / עדשות / הזמנה, לתקן או לשאול משהו (לא בדיקה) — אומרים לו להגיע מתי שנוח לו בשעות הפתיחה של הסניף, עד שעת הסגירה. לעולם אל תגיד לו להגיע חצי שעה לפני הסגירה ואל תחיל עליו את \"התור האחרון\".",
@@ -2392,7 +2408,7 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
         daysWithRoom[0];
       if (around && aroundDay) {
         const t = toMinutes(around);
-        if ((freeByDay.get(aroundDay) || []).some(([a, b]) => t >= a && t + len <= b)) nearest = `${aroundDay}T${around}`;
+        if (!offGrid(brain.booking, hoursFor(aroundDay), `${aroundDay}T${around}`) && (freeByDay.get(aroundDay) || []).some(([a, b]) => t >= a && t + len <= b)) nearest = `${aroundDay}T${around}`;
         else {
           const sameDay = slots.filter((s) => s.startsWith(aroundDay));
           nearest = sameDay.sort((x, y) => Math.abs(toMinutes(x.slice(11, 16)) - t) - Math.abs(toMinutes(y.slice(11, 16)) - t))[0];
@@ -2419,7 +2435,7 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       return {
         ok: true,
         how_to_say: nearest
-          ? "הלקוח כבר אמר שעה — לא להקריא שוב את הטווחים הפנויים. רק לשאול את nearest.ask, ואם nearest.exact הוא false להגיד שהשעה שנאמרה לא פנויה והקרובה היא זו. לא להקריא slot_code, ספרות או שמות כלים."
+          ? "הלקוח כבר אמר שעה — לא להקריא שוב את הטווחים הפנויים. רק לשאול את nearest.ask, ואם nearest.exact הוא false להגיד שבשעה שנאמרה אין תור והקרובה היא זו. לא להקריא slot_code, ספרות או שמות כלים."
           : "להגיד ללקוח את הטווחים הפנויים (free) במילים, כמו שהם, ולתת לבחור שעה. לא להקריא שעות בודדות, slot_code, ספרות או שמות כלים.",
         ...(closed ? { closed } : {}),
         free: daysWithRoom.map((d) => daySay(d, freeByDay.get(d)!)),
@@ -2459,6 +2475,14 @@ export async function voiceTool(name: string, args: any, brain: BotBrain, crm: C
       // written: the agent has no booking tool, and this one answered "no exam"): the customer has no exam, so
       // this books a new one at that time, with the same checks.
       if (!exam && !phone) return { ok: false, say_instead: "לא מצאנו את התור במערכת — הצוות יחזור לבדוק ולתאם", reason: "no-exam" };
+      if (offGrid(brain.booking, hoursFor(start.slice(0, 10)), start)) {
+        return {
+          ok: false,
+          reason: "off-grid",
+          say_instead: "בשעה הזו אין תור — להציע את התור הקרוב אליה",
+          note: `התורים מתחילים כל ${brain.booking.slotMinutes} דקות משעת הפתיחה. לקרוא שוב לכלי המועדים הפנויים עם אותו יום ו-around=${start.slice(11, 16)}, לשאול על ה-nearest, ולקבוע רק אחרי "כן".`,
+        };
+      }
       // Any free time inside the day's reception hours (Haim, 2026-10-26: the customer asked for 14:30,
       // and only the 20-minute grid's 14:20 / 14:40 were accepted) — not in the next hour, and not
       // overlapping anything on the calendar but the exam being moved itself

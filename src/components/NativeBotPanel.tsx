@@ -20,7 +20,7 @@ interface Brain {
   lastFbMessageAt?: string;
   lastFbError?: { at: string; what: string; message: string };
   qa: Qa[];
-  booking: { enabled: boolean; hours: Record<string, string>; slotMinutes: number; daysAhead: number; link?: string; fromPortal?: { url: string; hasHours: boolean } };
+  booking: { enabled: boolean; hours: Record<string, string>; slotMinutes: number; slotFixed?: boolean; daysAhead: number; link?: string; fromPortal?: { url: string; hasHours: boolean } };
   voiceNotes?: string;
   autofilledAt?: string;
   events?: BotEvent[];
@@ -372,7 +372,7 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
         <div className="flex flex-wrap gap-4 text-[11px] text-slate-300">
           <label className="flex items-center gap-2">
             אורך תור (דקות)
-            <input type="number" className={`${input} w-20`} value={brain.booking.slotMinutes} onChange={(e) => edit({ booking: { ...brain.booking, slotMinutes: Number(e.target.value) } })} />
+            <input type="number" className={`${input} w-20`} value={brain.booking.slotMinutes} disabled={!!brain.booking.slotFixed} title={brain.booking.slotFixed ? "קבוע לכל סניפי האופטיקה: תור כל 20 דקות משעת הפתיחה" : undefined} onChange={(e) => edit({ booking: { ...brain.booking, slotMinutes: Number(e.target.value) } })} />
           </label>
           <label className="flex items-center gap-2">
             כמה ימים קדימה

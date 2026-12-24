@@ -27,7 +27,7 @@ import {
 } from "./storage.js";
 import { tenantSecret, vaultSecrets, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
-import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
+import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused, fixedSlotMinutes } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
@@ -341,6 +341,8 @@ export async function createApp() {
     const agent = readAgents().find((a: any) => String(a.id) === String(brain.agentId));
     const tenantId = agent?.tenantId;
     if (tenantId == null || !/^\d+$/.test(String(tenantId))) return brain;
+    const slot = fixedSlotMinutes(tenantId);
+    if (slot) brain = { ...brain, booking: { ...brain.booking, slotMinutes: slot, slotFixed: true } };
     const card = await branchCard(tenantId);
     if (!card) return brain;
     const own = brain.booking.hours || {};
@@ -3555,7 +3557,7 @@ export async function createApp() {
           const brain = {
             ...mine,
             events: [],
-            booking: { ...mine.booking, enabled: true, hours: { ...card.examHours }, link: card.bookingLink || "", fromPortal: { url: branchCardUrl(b.portalTenantId), hasHours: true } },
+            booking: { ...mine.booking, enabled: true, slotMinutes: fixedSlotMinutes(b.portalTenantId) || mine.booking.slotMinutes, hours: { ...card.examHours }, link: card.bookingLink || "", fromPortal: { url: branchCardUrl(b.portalTenantId), hasHours: true } },
           };
           if (raw) return { ok: true, name: b.name, brain, crm: theirCrm };
           return {

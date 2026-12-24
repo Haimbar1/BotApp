@@ -20,6 +20,7 @@ export interface BookingHours {
   // per weekday (0 = Sunday … 6 = Saturday): "HH:mm-HH:mm", empty = closed
   hours: Record<string, string>;
   slotMinutes: number;
+  slotFixed?: boolean; // set by the overlay: the length is fixed for this business (branchCard.fixedSlotMinutes)
   daysAhead: number;
   // the branch's own self-booking page (Cal.com / the site's calendar) — Facebook customers get it
   // (Haim, 2026-11-22: Pardes Hanna's Facebook bot quoted old hours instead of sending the calendar)
