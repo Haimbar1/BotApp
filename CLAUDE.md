@@ -49,7 +49,7 @@ Existing integration points between this and the other two:
 
 ## The help assistant ("העוזר")
 
-A floating "?" for every signed-in user (`src/components/HelpWidget.tsx` — the same self-contained file in WhastAppSystem, TaskSystem and the portal; keep the copies in sync). It explains how to use all the SmartEsek systems and can point at the real buttons ("👆 הראה לי על המסך"). The brain is the CRM (`crm/server/helpBot.ts`; its guide `crm/server/helpKnowledge.ts` has a BotApp section — update it when a screen here changes). `/api/help/ask`, `/suggestions`, `/images/:id` in `server.ts` (`callHelp`) forward to the CRM's `/api/help/*` with `module: 'botapp'` and a 2-minute `x-insights-token` (SSO_SHARED_SECRET, the session's portal business), passing the streamed answer through.
+A floating smiling face with glasses (Haim, 2026-12-26; until then a "?") for every signed-in user (`src/components/HelpWidget.tsx` — the same self-contained file in WhastAppSystem, TaskSystem and the portal; keep the copies in sync). It explains how to use all the SmartEsek systems and can point at the real buttons ("👆 הראה לי על המסך"). The brain is the CRM (`crm/server/helpBot.ts`; its guide `crm/server/helpKnowledge.ts` has a BotApp section — update it when a screen here changes). `/api/help/ask`, `/suggestions`, `/images/:id` in `server.ts` (`callHelp`) forward to the CRM's `/api/help/*` with `module: 'botapp'` and a 2-minute `x-insights-token` (SSO_SHARED_SECRET, the session's portal business), passing the streamed answer through.
 
 ## The CRM reads the bot's conversations (`POST /api/crm/bot-chats`)
 
