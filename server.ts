@@ -30,7 +30,7 @@ import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, age
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
-import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, type IncomingFb } from "./facebook.js";
+import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
@@ -4433,6 +4433,34 @@ export async function createApp() {
     }
     const hasMessengerToken = tenant ? !!(await tenantSecret("FB_MESSENGER_TOKEN", tenant)).trim() : false;
     res.json({ success: true, business: !!tenant, pageId, hasToken: !!token, hasMessengerToken, pageName: name, error, webhook: `${process.env.PUBLIC_URL || "https://app.smartesek.com"}/api/webhooks/facebook` });
+  });
+
+  // POST /api/facebook/connect { agentId } — "🔌 חבר את הדף": subscribes the business's Page to the
+  // Meta app(s) of its vault tokens. Which of the two apps has its Page webhook here can't be read
+  // without the app's secret, so both are connected (a comment that comes twice is answered once).
+  app.post("/api/facebook/connect", requireAuth, async (req: any, res: any) => {
+    const agent = ownAgentOr403(req, res, req.body?.agentId);
+    if (!agent) return;
+    const tenant = agentTenant(agent);
+    const pageId = tenant ? (await tenantSecret("FB_PAGE_ID", tenant)).trim() : "";
+    const tokens = tenant ? [(await tenantSecret("FB_MESSENGER_TOKEN", tenant)).trim(), (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim()].filter(Boolean) : [];
+    if (!pageId || !tokens.length) return res.status(400).json({ success: false, message: "חסר מזהה דף / טוקן בפורטל" });
+    const here = `${process.env.PUBLIC_URL || "https://app.smartesek.com"}/api/webhooks/facebook`;
+    const apps: { id: string; name: string; ok: boolean; already?: boolean; error?: string; otherWebhook?: string }[] = [];
+    for (const token of Array.from(new Set(tokens))) {
+      let a = { id: "", name: "" };
+      try {
+        a = await tokenApp(token);
+        if (apps.some((x) => x.id === a.id && x.ok)) continue;
+        const { already } = await connectPage(pageId, await pageAccessToken(pageId, token), a.id);
+        const hook = a.id === process.env.META_APP_ID && process.env.META_APP_SECRET ? await pageWebhookOf(a.id, process.env.META_APP_SECRET) : null;
+        apps.push({ ...a, ok: true, already, ...(hook !== null && hook !== here ? { otherWebhook: hook || "לא מוגדרת" } : {}) });
+      } catch (e: any) {
+        apps.push({ ...a, ok: false, error: String(e?.message || e).slice(0, 400) });
+      }
+    }
+    console.log(`[FB] connect Page ${pageId} (business ${tenant}): ${apps.map((x) => `${x.name || "?"} (${x.id}) ${x.ok ? (x.already ? "already connected" : "connected") : `failed: ${x.error}`}${x.otherWebhook ? `, its webhook: ${x.otherWebhook}` : ""}`).join("; ")}`);
+    res.json({ success: apps.some((x) => x.ok), apps });
   });
 
   const BRAIN_SAVE_FAILED = "השמירה לא הגיעה למסד הנתונים — השינויים לא נשמרו. נסו לשמור שוב בעוד רגע";

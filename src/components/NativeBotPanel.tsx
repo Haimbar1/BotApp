@@ -789,6 +789,21 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
   }, [agentId]);
   const pageOk = !!(st?.pageId && st.hasToken && st.pageName && !st.error);
   const arriving = !!brain.lastFbMessageAt;
+  type ConnectedApp = { id: string; name: string; ok: boolean; already?: boolean; error?: string; otherWebhook?: string };
+  const [connecting, setConnecting] = useState(false);
+  const [connected, setConnected] = useState<{ apps: ConnectedApp[]; error?: string } | null>(null);
+  const connect = async () => {
+    setConnecting(true);
+    setConnected(null);
+    try {
+      const r = await request("/api/facebook/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentId }) });
+      const d = await r.json();
+      setConnected({ apps: d?.apps || [], error: d?.apps ? undefined : d?.message || "החיבור נכשל" });
+    } catch {
+      setConnected({ apps: [], error: "אין תשובה מהשרת, נסו שוב" });
+    }
+    setConnecting(false);
+  };
 
   return (
     <div className={card}>
@@ -824,6 +839,24 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
           באפליקציה ב-developers.facebook.com ← Webhooks ← Page: כתובת <span dir="ltr" className="select-all text-slate-300">{st?.webhook || "https://app.smartesek.com/api/webhooks/facebook"}</span>, Verify Token{" "}
           <span dir="ltr" className="select-all text-slate-300">{BOTAPP_VERIFY_TOKEN}</span>, עם feed, messages ו-messaging_postbacks. כל עוד שלב 2 כבוי — n8n ממשיך לענות כמו היום.
         </div>
+        {pageOk && (
+          <button type="button" disabled={connecting} onClick={connect} className={`${btn} mt-2 ${arriving ? "border-slate-600 text-slate-200 bg-slate-800/60" : "border-emerald-500 text-white bg-emerald-600"}`}>
+            {connecting ? "מחבר…" : arriving ? "🔌 חבר שוב את הדף" : "🔌 חבר את הדף"}
+          </button>
+        )}
+        {connected && (
+          <div className="text-[10.5px] mt-1 space-y-0.5">
+            {connected.error && <div className="text-rose-300 font-bold">{connected.error}</div>}
+            {connected.apps.map((a, i) => (
+              <div key={i} className={a.ok ? "text-emerald-300" : "text-rose-300"}>
+                {a.ok ? (a.already ? "✓ הדף כבר היה מחובר לאפליקציה" : "✓ הדף חובר לאפליקציה") : "✗ החיבור נכשל לאפליקציה"} <bdi>{a.name || a.id || "?"}</bdi>
+                {a.error && <>: <bdi>{a.error}</bdi></>}
+                {a.otherWebhook && <div className="text-amber-300">האפליקציה הזאת לא שולחת ל-BotApp. הכתובת שלה: <bdi>{a.otherWebhook}</bdi></div>}
+              </div>
+            ))}
+            {connected.apps.some((a) => a.ok) && <div className="text-slate-300 font-bold">עכשיו כתבו תגובה בדף מחשבון פרטי, חכו דקה ורעננו את המסך.</div>}
+          </div>
+        )}
         {arriving && <div className="text-[10.5px] font-bold text-emerald-300">תגובה / הודעה אחרונה שהגיעה ל-BotApp: {showDate(brain.lastFbMessageAt!)}</div>}
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px] border-t border-slate-800 pt-2">

@@ -175,3 +175,36 @@ export async function sendMessenger(pageId: string, token: string, body: any): P
   const d = await graph(`${encodeURIComponent(pageId)}/messages`, token, { method: "POST", body });
   return d?.message_id;
 }
+
+// ---- Connecting the Page to a Meta app ("🔌 חבר את הדף" on the bot's Facebook card) ----
+export const PAGE_FIELDS = ["feed", "messages", "messaging_postbacks"];
+
+// The Meta app a token belongs to
+export async function tokenApp(token: string): Promise<{ id: string; name: string }> {
+  const d = await graph("app?fields=id,name", token);
+  return { id: String(d?.id || ""), name: String(d?.name || "") };
+}
+
+// Subscribes the Page to the token's app, so Meta sends the Page's comments and messages to that app's
+// webhook. Meta replaces the whole field list on every call, so the fields the app already gets
+// (leadgen…) are read first and kept; when they can't be read, nothing is changed.
+export async function connectPage(pageId: string, pageToken: string, appId: string): Promise<{ already: boolean }> {
+  const path = `${encodeURIComponent(pageId)}/subscribed_apps`;
+  const now = await graph(path, pageToken);
+  const mine = (now?.data || []).find((a: any) => String(a?.id) === appId);
+  const has: string[] = (mine?.subscribed_fields || []).map((f: any) => (typeof f === "string" ? f : String(f?.name || ""))).filter(Boolean);
+  if (PAGE_FIELDS.every((f) => has.includes(f))) return { already: true };
+  const d = await graph(path, pageToken, { method: "POST", body: { subscribed_fields: Array.from(new Set([...has, ...PAGE_FIELDS])) } });
+  if (d?.success !== true) throw new Error("Meta לא אישרה את החיבור");
+  return { already: false };
+}
+
+// Where the app sends its Pages' events; only readable with the app's secret. null = not known.
+export async function pageWebhookOf(appId: string, appSecret: string): Promise<string | null> {
+  try {
+    const d = await graph(`${encodeURIComponent(appId)}/subscriptions`, `${appId}|${appSecret}`);
+    return String((d?.data || []).find((x: any) => x?.object === "page")?.callback_url || "");
+  } catch {
+    return null;
+  }
+}
