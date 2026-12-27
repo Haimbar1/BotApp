@@ -4444,6 +4444,11 @@ export async function createApp() {
   app.get("/api/facebook/status", requireAuth, async (req: any, res: any) => {
     const agent = ownAgentOr403(req, res, req.query.agentId);
     if (!agent) return;
+    // ?arrived=1: only whether the Page's events arrive (the card asks again until they do)
+    if (req.query.arrived) {
+      const b = await getBrain(String(agent.id)).catch(() => null);
+      return res.json({ success: !!b, lastFbMessageAt: b?.lastFbMessageAt || "" });
+    }
     const tenant = agentTenant(agent);
     const pageId = tenant ? (await tenantSecret("FB_PAGE_ID", tenant)).trim() : "";
     const token = tenant ? (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim() : "";

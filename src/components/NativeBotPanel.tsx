@@ -788,7 +788,27 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId]);
   const pageOk = !!(st?.pageId && st.hasToken && st.pageName && !st.error);
-  const arriving = !!brain.lastFbMessageAt;
+  // the first comment / message shows by itself: no need to reload the page to see step 1 done
+  const [arrivedAt, setArrivedAt] = useState("");
+  const lastAt = brain.lastFbMessageAt || arrivedAt;
+  const arriving = !!lastAt;
+  useEffect(() => setArrivedAt(""), [agentId]);
+  useEffect(() => {
+    if (arriving || !pageOk) return;
+    let live = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      request(`/api/facebook/status?arrived=1&agentId=${encodeURIComponent(agentId)}`)
+        .then((r) => r.json())
+        .then((d) => live && d?.lastFbMessageAt && setArrivedAt(d.lastFbMessageAt))
+        .catch(() => {});
+    }, 10000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId, arriving, pageOk]);
   type ConnectedApp = { id: string; name: string; ok: boolean; already?: boolean; error?: string; otherWebhook?: string };
   const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState<{ apps: ConnectedApp[]; error?: string } | null>(null);
@@ -854,10 +874,10 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
                 {a.otherWebhook && <div className="text-amber-300">האפליקציה הזאת לא שולחת ל-BotApp. הכתובת שלה: <bdi>{a.otherWebhook}</bdi></div>}
               </div>
             ))}
-            {connected.apps.some((a) => a.ok) && <div className="text-slate-300 font-bold">עכשיו כתבו תגובה בדף מחשבון פרטי, חכו דקה ורעננו את המסך.</div>}
+            {!arriving && connected.apps.some((a) => a.ok) && <div className="text-slate-300 font-bold">עכשיו כתבו תגובה בדף מחשבון פרטי. תוך דקה שלב 1 יתעדכן כאן לבד.</div>}
           </div>
         )}
-        {arriving && <div className="text-[10.5px] font-bold text-emerald-300">תגובה / הודעה אחרונה שהגיעה ל-BotApp: {showDate(brain.lastFbMessageAt!)}</div>}
+        {arriving && <div className="text-[10.5px] font-bold text-emerald-300">תגובה / הודעה אחרונה שהגיעה ל-BotApp: {showDate(lastAt)}</div>}
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px] border-t border-slate-800 pt-2">
         <div className="text-slate-300">
