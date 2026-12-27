@@ -3,12 +3,14 @@ import jwt from "jsonwebtoken";
 // Each business's keys / identifiers / secrets live encrypted in the portal's vault
 // (portal.smartesek.com → "מזהים וחיבורים"), entered by the business in onboarding. This reads
 // BotApp's share of them for one business (portal tenant id), server-to-server, signed with
-// SSO_SHARED_SECRET. A key the business hasn't entered falls back to the environment variable of
-// the same name — only for keys SmartEsek provides to everyone (Gemini). The WhatsApp (Meta)
+// SSO_SHARED_SECRET. The Gemini key in the environment is SmartEsek's and only SmartEsek's own business
+// falls back to it; every other business, the optics included, uses its own key from the portal or has
+// no AI (Haim, 2026-12-27 — same rule in the CRM and WhastAppSystem). The WhatsApp (Meta)
 // connection fields are shared with the WhatsApp system (same vault keys).
 
 const PORTAL_URL = process.env.PORTAL_URL || "https://portal.smartesek.com";
-const SHARED_FALLBACK_KEYS = new Set(["GEMINI_API_KEY"]);
+const PLATFORM_AI_KEY = "GEMINI_API_KEY";
+const SMARTESEK_TENANT = "3"; // עסק חכם in the portal
 // Short, so a change in the portal takes effect within a minute (Haim, 2026-12-24)
 const CACHE_MS = 60 * 1000;
 
@@ -92,12 +94,12 @@ export const ORIGINAL_TENANT = "1";
 
 // One key for a business: the vault first, for every business (Haim, 2026-10-25: "שיהיה רק
 // בפורטל"); the optics only then falls back to Vercel (env) for a key the portal doesn't have;
-// then SmartEsek's env key for shared keys. '' = not set.
+// the Gemini env key only for SmartEsek itself. '' = not set.
 export async function tenantSecret(key: string, tenant: string | number | undefined | null): Promise<string> {
   const fromVault = (await vaultSecrets(tenant))[key];
   if (fromVault) return fromVault;
-  if (String(tenant ?? "") === ORIGINAL_TENANT && process.env[key]) return process.env[key] as string;
-  return SHARED_FALLBACK_KEYS.has(key) ? process.env[key] || "" : "";
+  const envOwner = key === PLATFORM_AI_KEY ? SMARTESEK_TENANT : ORIGINAL_TENANT;
+  return String(tenant ?? "") === envOwner ? process.env[key] || "" : "";
 }
 
 // What BotApp's own WhatsApp settings save is written to the vault too, so the portal and the

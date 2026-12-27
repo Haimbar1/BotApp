@@ -8,6 +8,10 @@ allowed. If the session has to start on a `claude/...` branch, merge it into `ma
 in the same step as the branch push, so no change is ever left unmerged. Don't open a pull request
 unless asked.
 
+## Whose Gemini key pays
+
+**The Gemini key is never shared between businesses** (Haim, 2026-12-27 — a branch with no key was billed to SmartEsek): `GEMINI_API_KEY` in Vercel is only a fallback for SmartEsek's own business (portal 3); every other business, the optics included, uses its own key from the portal or has no AI. Always read it with `tenantSecret` (`secrets.ts`), never `process.env`. Same rule in the CRM and WhastAppSystem.
+
 ## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)
 
 He changed פרדס חנה's number in the portal and its messages kept going to an old bot: `agentForNumber` read the
