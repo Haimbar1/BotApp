@@ -30,8 +30,8 @@ import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, age
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
-import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, type IncomingFb } from "./facebook.js";
-import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, whatsappAgentIds, noteFbArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
+import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, type IncomingFb } from "./facebook.js";
+import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
 // Builds the Express app (all /api routes). Used two ways: locally / on a normal server it is
@@ -1487,6 +1487,7 @@ export async function createApp() {
         nativeWeb: false,
         nativeWhatsapp: false,
         nativeFacebook: false,
+        nativeInstagram: false,
         qa: (brain.qa || []).map((q) => ({ ...q })),
         // the calendar link is the branch's own (like the special days) — a copy would send the new
         // branch's Facebook customers to the source's calendar
@@ -3427,6 +3428,7 @@ export async function createApp() {
         name: body.userName || body.name || undefined,
         waContext: body.waContext,
         fbContext: body.fbContext,
+        platform: body.platform,
         // only the staff's own routes set these (a website visitor's body must not)
         late: channel === "whatsapp" || channel === "test" ? body.late : undefined,
         resume: channel === "whatsapp" || channel === "test" ? body.resume : undefined,
@@ -4255,7 +4257,7 @@ export async function createApp() {
   // A business whose bot has the Facebook switch on: every comment is answered in the comment itself
   // (no buttons, nothing private), every Messenger message in Messenger (options as quick replies),
   // and both are reported to WhastAppSystem the way n8n did (fb_comment / web_bot_message
-  // "messenger:<PSID>"). Every other Page — and Instagram — goes on to n8n exactly as Meta sent it.
+  // "messenger:<PSID>"). Every other Page goes on to n8n exactly as Meta sent it; Instagram → handleInstagram.
   const N8N_FACEBOOK_URL = process.env.N8N_FACEBOOK_URL || "https://n8n.srv1239769.hstgr.cloud/webhook/FBComment";
 
   // The portal business whose vault holds this Page id (each business's vault is cached 5 minutes)
@@ -4318,8 +4320,9 @@ export async function createApp() {
     let sent = false;
     if (out.reply) {
       try {
-        await replyToComment(m.id, token, out.reply);
+        const replyId = await replyToComment(m.id, token, out.reply);
         sent = true;
+        if (replyId) await claimWaMessage(`fbin_${replyId}`).catch(() => false);
       } catch (e: any) {
         console.error("[FB] replying to the comment failed:", e?.message);
         await noteFbError(agent, "תשובה בתגובה", e);
@@ -4356,6 +4359,177 @@ export async function createApp() {
     if (sent.length) await reportWebChat(agent, sessionId, out.name || profileName || "לקוח ממסנג'ר", "outgoing", sent.join("\n"), handoffNote, "messenger");
   }
 
+  // At most 5 answers an hour to one person on one post: whatever goes wrong, the bot can't fill a
+  // post with comments (2026-12-27: n8n answered its own replies, some 25 in three minutes)
+  async function mayAnswerComment(m: IncomingFb): Promise<boolean> {
+    const hour = Math.floor(Date.now() / 3600000);
+    for (let i = 0; i < 5; i++) if (await claimWaMessage(`cmax_${m.postId}_${m.senderId}_${hour}_${i}`).catch(() => false)) return true;
+    console.warn(`[FB] a comment on ${m.postId} not answered — 5 answers to the same person this hour already`);
+    return false;
+  }
+
+  // ---- Instagram (Haim, 2026-12-27) ----
+  // The business's Instagram account = the one linked to its Page. Kept an hour (5 minutes when Meta
+  // couldn't be asked / none is linked, so linking it shows soon).
+  const igAccounts = new Map<string, { until: number; account: { id: string; username: string } | null }>();
+  async function instagramOf(tenant: string, fresh = false): Promise<{ id: string; username: string } | null> {
+    const hit = igAccounts.get(tenant);
+    if (!fresh && hit && hit.until > Date.now()) return hit.account;
+    const pageId = (await tenantSecret("FB_PAGE_ID", tenant)).trim();
+    const token = (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim();
+    if (!pageId || !token) return null;
+    try {
+      const account = await instagramOfPage(pageId, await pageAccessToken(pageId, token));
+      igAccounts.set(tenant, { until: Date.now() + (account ? 3600000 : 300000), account });
+      return account;
+    } catch (e) {
+      if (fresh) throw e;
+      igAccounts.set(tenant, { until: Date.now() + 300000, account: hit?.account || null });
+      return hit?.account || null;
+    }
+  }
+  // Both vault tokens as Page tokens. Which of the two apps has the Instagram permissions differs per
+  // business, so a refused call is tried with the other one.
+  async function igTokens(tenant: string): Promise<{ pageId: string; tokens: string[] }> {
+    const pageId = (await tenantSecret("FB_PAGE_ID", tenant)).trim();
+    const raw = [(await tenantSecret("FB_MESSENGER_TOKEN", tenant)).trim(), (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim()].filter(Boolean);
+    return { pageId, tokens: Array.from(new Set(await Promise.all(raw.map((t) => pageAccessToken(pageId, t))))) };
+  }
+  async function withIgToken<T>(tokens: string[], run: (token: string) => Promise<T>): Promise<T> {
+    let error: any = new Error("אין טוקן");
+    for (const t of tokens) {
+      try {
+        return await run(t);
+      } catch (e: any) {
+        error = e;
+        // no answer from Meta: it may have been sent, so never sent again
+        if (e?.name === "TimeoutError" || e?.name === "AbortError") break;
+      }
+    }
+    throw error;
+  }
+  const noteIgError = (agent: any, what: string, e: any) =>
+    noteBrainFields(String(agent.id), { lastIgError: { at: new Date().toISOString(), what, message: String(e?.message || e).slice(0, 500) } }).catch(() => {});
+
+  async function answerInstagram(agent: any, m: IncomingFb, pageId: string, tokens: string[]) {
+    const comment = m.kind === "comment";
+    const first = tokens[0];
+    const [post, profile] = await Promise.all([
+      comment ? instagramPost(m.postId || "", first) : { text: "", link: "" },
+      comment ? m.name : instagramName(m.senderId, first),
+      comment ? undefined : messengerTyping(pageId, m.senderId, first),
+    ]);
+    const name = profile || "לקוח מאינסטגרם";
+    const sessionId = comment ? `ig_comment:${m.postId}:${m.senderId}` : `instagram:${m.senderId}`;
+    const report = (direction: "incoming" | "outgoing", text: string, who = name, handoffNote?: string) =>
+      comment
+        ? reportToWsys(agent, {
+            type: "fb_comment", direction, postId: m.postId || m.id, commentId: m.id, commenterName: who, text, postCaption: post.link, platform: "instagram",
+            decided: true, ...(direction === "outgoing" && handoffNote ? { handoff: true, handoffNote } : {}),
+          })
+        : reportWebChat(agent, sessionId, who, direction, text, handoffNote, "instagram");
+    const incoming = report("incoming", m.text);
+    const out = await turnFor(agent, comment ? "fb_comment" : "messenger", {
+      sessionId,
+      message: m.text,
+      buttonId: m.quickReply,
+      userName: profile || undefined,
+      platform: "instagram",
+      ...(comment ? { fbContext: { postText: post.text } } : { userPhone: leadFormPhone(m.text) || undefined }),
+    });
+    const handoffNote = out.notes.filter((n) => n.kind === "handoff").map((n) => n.text).join(" · ") || undefined;
+    const sent: string[] = [];
+    if (comment) {
+      if (out.reply) {
+        try {
+          const replyId = await withIgToken(tokens, (t) => replyToInstagramComment(m.id, t, out.reply));
+          // our own reply comes back as a new comment — taken already
+          if (replyId) await claimWaMessage(`ig_${replyId}`).catch(() => false);
+          sent.push(out.reply);
+        } catch (e: any) {
+          console.error("[IG] replying to the comment failed:", e?.message);
+          await noteIgError(agent, "תשובה בתגובה", e);
+        }
+      }
+    } else {
+      for (const { body, text } of answerToInstagram(m.senderId, out)) {
+        try {
+          await withIgToken(tokens, (t) => sendMessenger(pageId, t, body));
+          sent.push(text);
+        } catch (e: any) {
+          console.error("[IG] sending the message failed:", e?.message);
+          await noteIgError(agent, "תשובה בהודעה פרטית", e);
+        }
+      }
+    }
+    if (sent.length) console.log(`[IG] answered a ${comment ? "comment" : "message"} (${agent.businessName || agent.id})`);
+    await incoming;
+    if (sent.length) await report("outgoing", sent.join("\n"), out.name || name, handoffNote);
+  }
+
+  async function handleInstagram(payload: any) {
+    const tenants = Array.from(new Set(readAgents().map((a: any) => agentTenant(a)).filter(Boolean))) as string[];
+    const accounts = await Promise.all(tenants.map(async (tenant) => ({ tenant, account: await instagramOf(tenant).catch(() => null) })));
+    const ourIds = new Set(accounts.map((x) => x.account?.id).filter(Boolean));
+    const ourNames = new Set(accounts.map((x) => x.account?.username.toLowerCase()).filter(Boolean));
+    const on = new Set(await instagramAgentIds());
+    for (const m of incomingInstagram(payload)) {
+      if (ourIds.has(m.senderId) || (m.name && ourNames.has(m.name.toLowerCase()))) continue;
+      const tenant = accounts.find((x) => x.account?.id === m.pageId)?.tenant;
+      if (!tenant) {
+        console.warn(`[IG] a ${m.kind} to account ${m.pageId} not answered — no business has it linked to its Page`);
+        continue;
+      }
+      const agents = readAgents().filter((a: any) => agentTenant(a) === tenant);
+      await Promise.all(agents.map((a: any) => noteIgArrival(String(a.id)).catch(() => {})));
+      const agent = agents.find((a: any) => on.has(String(a.id)) && !isStopped(a));
+      if (!agent) {
+        console.log(`[IG] a ${m.kind} of business ${tenant} not answered — the Instagram switch is off`);
+        continue;
+      }
+      if (!(await claimWaMessage(`ig_${m.id}`).catch(() => false))) continue;
+      if (m.kind === "comment" && !(await mayAnswerComment(m))) continue;
+      try {
+        const { pageId, tokens } = await igTokens(tenant);
+        await answerInstagram(agent, m, pageId, tokens);
+      } catch (e: any) {
+        console.error(`[IG] answering the ${m.kind} failed:`, e?.message || e);
+      }
+    }
+  }
+
+  // GET /api/instagram/status?agentId=… — the bot's Instagram card: the linked account, and which
+  // permissions neither of the business's tokens has. ?arrived=1: only whether events arrive.
+  app.get("/api/instagram/status", requireAuth, async (req: any, res: any) => {
+    const agent = ownAgentOr403(req, res, req.query.agentId);
+    if (!agent) return;
+    if (req.query.arrived) {
+      const b = await getBrain(String(agent.id)).catch(() => null);
+      return res.json({ success: !!b, lastIgMessageAt: b?.lastIgMessageAt || "" });
+    }
+    const tenant = agentTenant(agent);
+    let account: { id: string; username: string } | null = null;
+    let error = "";
+    let missing: string[] = [];
+    if (!tenant) error = "הבוט לא משויך לעסק בפורטל";
+    else {
+      try {
+        const { pageId, tokens } = await igTokens(tenant);
+        if (!pageId || !tokens.length) error = "חסר מזהה דף / טוקן בפורטל";
+        else {
+          account = await instagramOf(tenant, true);
+          const scopes = await Promise.all(tokens.map(tokenScopes));
+          const known = scopes.filter(Boolean) as string[][];
+          // said only when every token could be read
+          if (known.length === tokens.length) missing = ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"].filter((x) => !known.some((k) => k.includes(x)));
+        }
+      } catch (e: any) {
+        error = String(e?.message || e).slice(0, 400);
+      }
+    }
+    res.json({ success: true, account, missing, error });
+  });
+
   // Meta checks the address once when it's set in the app (any of BotApp's verify tokens)
   app.get("/api/webhooks/facebook", (req: any, res: any) => {
     if (req.query["hub.mode"] === "subscribe" && (WA_VERIFY_TOKENS().has(String(req.query["hub.verify_token"] || "")) || String(req.query["hub.verify_token"] || "") === process.env.FACEBOOK_VERIFY_TOKEN)) {
@@ -4369,8 +4543,12 @@ export async function createApp() {
     const payload = pagePayload(raw);
     const toN8n = (body: any) =>
       postJson(N8N_FACEBOOK_URL, body, {}, 25000).catch((e) => console.error("[FB] forwarding to n8n failed:", e?.message));
+    if (payload?.object === "instagram") {
+      await handleInstagram(payload).catch((e) => console.error("[IG] webhook failed:", e?.message || e));
+      return res.status(200).send("ok");
+    }
     if (payload?.object !== "page") {
-      // Instagram (or anything else) stays with n8n
+      // anything else stays with n8n
       noteN8n(`${payload?.object || "unknown"} event`, "not a Facebook Page event");
       await toN8n(raw);
       return res.status(200).send("ok");
@@ -4428,7 +4606,9 @@ export async function createApp() {
         // Meta re-delivers what it thinks failed — each comment / message is answered once
         if (!(await claimWaMessage(`fb_${m.id}`).catch(() => false))) continue;
         try {
-          if (m.kind === "comment") await answerFacebookComment(agent, m, token);
+          if (m.kind === "comment") {
+            if (await mayAnswerComment(m)) await answerFacebookComment(agent, m, token);
+          }
           else await answerMessenger(agent, m, messengerToken);
         } catch (e: any) {
           console.error(`[FB] answering the ${m.kind} failed:`, e?.message || e);
@@ -4476,6 +4656,8 @@ export async function createApp() {
     const tokens = tenant ? [(await tenantSecret("FB_MESSENGER_TOKEN", tenant)).trim(), (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim()].filter(Boolean) : [];
     if (!pageId || !tokens.length) return res.status(400).json({ success: false, message: "חסר מזהה דף / טוקן בפורטל" });
     const here = `${process.env.PUBLIC_URL || "https://app.smartesek.com"}/api/webhooks/facebook`;
+    // from the Instagram card: the app's Instagram webhook (a separate one) is what matters
+    const ig = !!req.body?.instagram;
     const apps: { id: string; name: string; ok: boolean; already?: boolean; error?: string; otherWebhook?: string }[] = [];
     for (const token of Array.from(new Set(tokens))) {
       let a = { id: "", name: "" };
@@ -4483,7 +4665,11 @@ export async function createApp() {
         a = await tokenApp(token);
         if (apps.some((x) => x.id === a.id && x.ok)) continue;
         const { already } = await connectPage(pageId, await pageAccessToken(pageId, token), a.id);
-        const hook = a.id === process.env.META_APP_ID && process.env.META_APP_SECRET ? await pageWebhookOf(a.id, process.env.META_APP_SECRET) : null;
+        const hook = a.id === process.env.META_APP_ID && process.env.META_APP_SECRET
+          ? ig
+            ? await instagramWebhookOf(a.id, process.env.META_APP_SECRET, here, "smartesek-botapp")
+            : await pageWebhookOf(a.id, process.env.META_APP_SECRET)
+          : null;
         apps.push({ ...a, ok: true, already, ...(hook !== null && hook !== here ? { otherWebhook: hook || "לא מוגדרת" } : {}) });
       } catch (e: any) {
         apps.push({ ...a, ok: false, error: String(e?.message || e).slice(0, 400) });
@@ -4521,7 +4707,7 @@ export async function createApp() {
     // (another tab / device / person) saved its Q&A with nativeWhatsapp false and sent WhatsApp back
     // to n8n without anyone noticing (Haim, 2026-11-03).
     const stored = await getBrain(agent.id).catch(() => null);
-    const SWITCHES = ["nativeWeb", "nativeWhatsapp", "nativeFacebook"] as const;
+    const SWITCHES = ["nativeWeb", "nativeWhatsapp", "nativeFacebook", "nativeInstagram"] as const;
     const switches: Record<string, boolean> = {};
     for (const k of SWITCHES) switches[k] = b.switch === k || !stored ? !!b[k] : !!(stored as any)[k];
     const fields = {

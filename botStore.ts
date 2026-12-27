@@ -59,6 +59,10 @@ export interface BotBrain {
   lastFbMessageAt?: string;
   // the last time Facebook refused the bot's answer (shown in the Facebook card — Vercel's log isn't at hand)
   lastFbError?: { at: string; what: string; message: string };
+  // the same for the Instagram account linked to the Page (comments + direct messages)
+  nativeInstagram?: boolean;
+  lastIgMessageAt?: string;
+  lastIgError?: { at: string; what: string; message: string };
   qa: BotQa[];
   booking: BookingHours;
   events?: BotEvent[];
@@ -293,6 +297,14 @@ export async function facebookAgentIds(): Promise<string[]> {
   return rows.map((r: any) => r.agent_id);
 }
 
+export async function instagramAgentIds(): Promise<string[]> {
+  const d = db();
+  if (!d) return Object.values(local().brains).filter((b) => b.nativeInstagram).map((b) => b.agentId);
+  await d.ready;
+  const { rows } = await d.pool.query("SELECT agent_id FROM botapp_bot_brain WHERE (data->>'nativeInstagram')::boolean");
+  return rows.map((r: any) => r.agent_id);
+}
+
 // The agents whose WhatsApp switch is on — preferred when several agents share a number / bot id
 export async function whatsappAgentIds(): Promise<string[]> {
   const d = db();
@@ -322,6 +334,7 @@ export async function noteBrainFields(agentId: string, fields: Partial<BotBrain>
 // A customer's WhatsApp message reached BotApp for this agent (shown in the bot's WhatsApp card)
 export const noteWaArrival = (agentId: string) => noteBrainFields(agentId, { lastWaMessageAt: new Date().toISOString() });
 export const noteFbArrival = (agentId: string) => noteBrainFields(agentId, { lastFbMessageAt: new Date().toISOString() });
+export const noteIgArrival = (agentId: string) => noteBrainFields(agentId, { lastIgMessageAt: new Date().toISOString() });
 
 // ---------- WhatsApp: each incoming message answered once ----------
 

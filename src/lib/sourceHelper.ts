@@ -7,12 +7,23 @@ const MESSENGER: MessageSourceInfo = {
   badgeClass: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
 };
 
+// Instagram comments and direct messages — counted with Facebook in the filters
+const INSTAGRAM: MessageSourceInfo = {
+  type: "facebook",
+  label: "אינסטגרם",
+  icon: "📸",
+  badgeClass: "bg-pink-500/15 text-pink-300 border-pink-500/30",
+};
+const isInstagram = (sessionId: any) => /^(?:instagram|ig_comment):/i.test(String(sessionId || ""));
+
 /**
  * Detects the origin channel/source of a message or session.
  * Supports WhatsApp, Web, and Facebook Post / Comments with recognizable emojis and styled badges.
  */
 export function getMessageSourceInfo(text: string = "", rawObj?: any): MessageSourceInfo {
   let rawSource = "";
+  // before the channel: Instagram runs on the "messenger" / "fb_comment" channels
+  if (isInstagram(rawObj?.sessionId || rawObj?.session_id)) return INSTAGRAM;
 
   if (rawObj?.source) rawSource = String(rawObj.source);
   else if (rawObj?.channel) rawSource = String(rawObj.channel);
@@ -99,6 +110,8 @@ export function getSessionSourceInfo(session: any): MessageSourceInfo {
   if (!session) {
     return getMessageSourceInfo("", null);
   }
+
+  if (isInstagram(session.sessionId || session.id)) return INSTAGRAM;
 
   // 1. Direct field on session
   if (session.source || session.channel || session.platform || session.sourceType || session.source_type) {

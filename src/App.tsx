@@ -727,7 +727,7 @@ export default function App() {
     if (!sId) return { phone: "", botId: "", customerName: "" };
     // Facebook sessions ("fb_comment:<post>:<user>", "messenger:<PSID>") hold Facebook ids, not a phone —
     // digits inside the Page id read as "09-1359815" (Haim, 2026-11-02)
-    if (/^(?:fb_comment|messenger):/i.test(String(sId))) return { phone: "", botId: "", customerName: "" };
+    if (/^(?:fb_comment|messenger|ig_comment|instagram):/i.test(String(sId))) return { phone: "", botId: "", customerName: "" };
     let cleanS = String(sId).replace(/@(?:s\.whatsapp\.net|c\.us)/gi, "").trim();
     cleanS = cleanS.replace(/^=+/, "");
 
@@ -822,7 +822,7 @@ export default function App() {
   const extractPhoneFromSessionId = (sId: string): string => {
     if (!sId) return "";
     // Facebook sessions hold Facebook ids, never a phone (see parseSessionIdInfo)
-    if (/^(?:fb_comment|messenger):/i.test(String(sId))) return "";
+    if (/^(?:fb_comment|messenger|ig_comment|instagram):/i.test(String(sId))) return "";
     const parsed = parseSessionIdInfo(sId);
     if (parsed.phone) return parsed.phone;
     const cleanS = String(sId).replace(/@(?:s\.whatsapp\.net|c\.us)/gi, "").trim();

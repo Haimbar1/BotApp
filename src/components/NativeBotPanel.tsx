@@ -16,6 +16,9 @@ interface Brain {
   nativeWhatsapp?: boolean;
   lastWaMessageAt?: string;
   lastWaTiming?: { at: string; total: number; transcribe?: number; customer: number; ai: number[]; tools: { name: string; ms: number }[]; send: number; error?: string; nothingSent?: boolean; model?: string };
+  nativeInstagram?: boolean;
+  lastIgMessageAt?: string;
+  lastIgError?: { at: string; what: string; message: string };
   nativeFacebook?: boolean;
   lastFbMessageAt?: string;
   lastFbError?: { at: string; what: string; message: string };
@@ -117,7 +120,7 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
 
   // `switchKey`: the switch that was pressed — only it changes on the server; every other save
   // keeps the switches as stored (a screen opened earlier would otherwise turn them back)
-  const save = async (next: Brain, quiet = false, switchKey?: "nativeWeb" | "nativeWhatsapp" | "nativeFacebook") => {
+  const save = async (next: Brain, quiet = false, switchKey?: "nativeWeb" | "nativeWhatsapp" | "nativeFacebook" | "nativeInstagram") => {
     setSaving(true);
     try {
       const r = await request("/api/bot-brain", { method: "PUT", body: JSON.stringify({ agentId, brain: switchKey ? { ...next, switch: switchKey } : next }) });
@@ -258,6 +261,7 @@ export default function NativeBotPanel({ agentId, request, stopped = false }: { 
       {brain && botId && <WhatsAppCard botId={botId} brain={brain} saving={saving} request={request} onSwitch={(on) => save({ ...brain, nativeWhatsapp: on }, false, "nativeWhatsapp")} />}
 
       {brain && <FacebookCard agentId={agentId} brain={brain} saving={saving} request={request} onSwitch={(on) => save({ ...brain, nativeFacebook: on }, false, "nativeFacebook")} />}
+      {brain && <InstagramCard agentId={agentId} brain={brain} saving={saving} request={request} onSwitch={(on) => save({ ...brain, nativeInstagram: on }, false, "nativeInstagram")} />}
 
       {/* Q&A */}
       <div className={card}>
@@ -897,6 +901,122 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
       {brain.lastFbError && (
         <div className="text-[10.5px] text-rose-300" dir="auto">
           ⚠️ פייסבוק דחה {brain.lastFbError.what} ({showDate(brain.lastFbError.at)}): {brain.lastFbError.message}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Instagram (comments + direct messages) of the account linked to the business's Page. n8n never
+// answered there, so the switch can be turned on before the first event arrives.
+function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId: string; brain: Brain; saving: boolean; request: Request; onSwitch: (on: boolean) => void }) {
+  const [st, setSt] = useState<{ account: { id: string; username: string } | null; missing: string[]; error: string } | null>(null);
+  const [arrivedAt, setArrivedAt] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [lines, setLines] = useState<{ ok: boolean; text: string }[]>([]);
+  const lastAt = brain.lastIgMessageAt || arrivedAt;
+  useEffect(() => {
+    let live = true;
+    setSt(null);
+    setArrivedAt("");
+    setLines([]);
+    request(`/api/instagram/status?agentId=${encodeURIComponent(agentId)}`)
+      .then((r) => r.json())
+      .then((d) => live && setSt(d?.success ? d : { account: null, missing: [], error: "הבדיקה נכשלה" }))
+      .catch(() => live && setSt({ account: null, missing: [], error: "אין תשובה מהשרת" }));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
+  const accountOk = !!st?.account;
+  useEffect(() => {
+    if (lastAt || !accountOk) return;
+    let live = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      request(`/api/instagram/status?arrived=1&agentId=${encodeURIComponent(agentId)}`)
+        .then((r) => r.json())
+        .then((d) => live && d?.lastIgMessageAt && setArrivedAt(d.lastIgMessageAt))
+        .catch(() => {});
+    }, 10000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId, lastAt, accountOk]);
+  const connect = async () => {
+    setConnecting(true);
+    setLines([]);
+    try {
+      const d = await (await request("/api/facebook/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentId, instagram: true }) })).json();
+      const apps: any[] = d?.apps || [];
+      setLines(
+        apps.length
+          ? apps.flatMap((a) => [
+              { ok: a.ok, text: a.ok ? `✓ מחובר לאפליקציה ${a.name || a.id}` : `✗ החיבור נכשל (${a.name || a.id || "?"}): ${a.error}` },
+              ...(a.otherWebhook ? [{ ok: false, text: `האינסטגרם של האפליקציה הזאת נשלח לכתובת אחרת: ${a.otherWebhook}` }] : []),
+            ])
+          : [{ ok: false, text: d?.message || "החיבור נכשל" }]
+      );
+    } catch {
+      setLines([{ ok: false, text: "אין תשובה מהשרת, נסו שוב" }]);
+    }
+    setConnecting(false);
+  };
+  return (
+    <div className={card}>
+      <h4 className="text-xs font-black text-white">📸 אינסטגרם — תגובות והודעות פרטיות</h4>
+      <div className="text-[11px] text-slate-300">
+        החשבון:{" "}
+        {st === null ? (
+          "בודק…"
+        ) : st.account ? (
+          <span className="text-emerald-300 font-bold"><bdi>@{st.account.username || st.account.id}</bdi> ✓</span>
+        ) : (
+          <span className="text-amber-300 font-bold">{st.error || "אין חשבון אינסטגרם עסקי שמחובר לדף הפייסבוק. מחברים בדף הפייסבוק ← הגדרות ← חשבונות מקושרים ← Instagram"}</span>
+        )}
+        {!!st?.missing.length && (
+          <div className="text-[10.5px] text-amber-300 font-bold">
+            חסרות לטוקן הרשאות: <bdi dir="ltr">{st.missing.join(", ")}</bdi>. בלעדיהן אינסטגרם ידחה את התשובות.
+          </div>
+        )}
+      </div>
+      {accountOk && (
+        <div className="text-[11px] text-slate-300 border-t border-slate-800 pt-2">
+          <b>שלב 1 —</b> התגובות וההודעות מגיעות ל-BotApp:{" "}
+          {lastAt ? <span className="text-emerald-300 font-bold">כן ✓ (אחרונה: {showDate(lastAt)})</span> : <span className="text-amber-300 font-bold">עוד לא הגיעה אף אחת</span>}
+          {!lastAt && (
+            <div className="text-[10.5px] text-slate-500">
+              באפליקציה ב-developers.facebook.com ← Webhooks ← <b>Instagram</b>: כתובת <span dir="ltr" className="select-all text-slate-300">https://app.smartesek.com/api/webhooks/facebook</span>, Verify Token{" "}
+              <span dir="ltr" className="select-all text-slate-300">{BOTAPP_VERIFY_TOKEN}</span>, עם comments ו-messages. האפליקציה צריכה להיות במצב Live. ובאינסטגרם בטלפון ← הגדרות ← הודעות ותגובות לסטורי ← בקרת הודעות ← כלים מחוברים ← להדליק "אפשר גישה להודעות".
+            </div>
+          )}
+          <button type="button" disabled={connecting} onClick={connect} className={`${btn} mt-2 border-slate-600 text-slate-200 bg-slate-800/60`}>
+            {connecting ? "מחבר…" : "🔌 חבר את האינסטגרם"}
+          </button>
+          {lines.map((l, i) => (
+            <div key={i} className={`text-[10.5px] mt-1 ${l.ok ? "text-emerald-300" : "text-rose-300"}`} dir="auto">{l.text}</div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px] border-t border-slate-800 pt-2">
+        <div className="text-slate-300">
+          <b>שלב 2 —</b> הבוט עונה באינסטגרם: {brain.nativeInstagram ? <span className="text-emerald-300 font-bold">🟢 כן</span> : <span className="font-bold">⚪ לא</span>}
+        </div>
+        <button
+          type="button"
+          disabled={saving || (!brain.nativeInstagram && !accountOk)}
+          onClick={() => onSwitch(!brain.nativeInstagram)}
+          className={`${btn} px-4 py-2 shrink-0 ${brain.nativeInstagram ? "border-slate-600 text-slate-200 bg-slate-800/60" : "border-emerald-500 text-white bg-emerald-600"}`}
+        >
+          {brain.nativeInstagram ? "כבה את הבוט באינסטגרם" : "🚀 הפעל את הבוט באינסטגרם"}
+        </button>
+      </div>
+      {brain.lastIgError && (
+        <div className="text-[10.5px] text-rose-300" dir="auto">
+          ⚠️ אינסטגרם דחה {brain.lastIgError.what} ({showDate(brain.lastIgError.at)}): {brain.lastIgError.message}
         </div>
       )}
     </div>

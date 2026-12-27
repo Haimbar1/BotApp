@@ -208,3 +208,133 @@ export async function pageWebhookOf(appId: string, appSecret: string): Promise<s
     return null;
   }
 }
+
+// ---------- Instagram (Haim, 2026-12-27): comments and direct messages of the account linked to the Page ----------
+// Meta's "instagram" webhook object; entry.id = the Instagram account. Answered with the Page's token.
+
+const igAttachment = (type: string) => (({ share: "[שיתף/ה פוסט]", ig_reel: "[שיתף/ה סרטון]", reel: "[שיתף/ה סרטון]", story_mention: "[תייג/ה אותנו בסטורי]" }) as Record<string, string>)[type] || attachmentText(type);
+
+// The customers' comments and direct messages in a payload (pageId = the Instagram account's id)
+export function incomingInstagram(payload: any): IncomingFb[] {
+  const out: IncomingFb[] = [];
+  if (payload?.object !== "instagram") return out;
+  for (const entry of payload?.entry || []) {
+    const pageId = String(entry?.id || "");
+    for (const ch of entry?.changes || []) {
+      const v = ch?.value || {};
+      if (ch?.field !== "comments" || !v.id || !v.from?.id || String(v.from.id) === pageId) continue;
+      out.push({ kind: "comment", pageId, id: String(v.id), senderId: String(v.from.id), name: String(v.from.username || ""), text: String(v.text || "").trim() || "[תגובה בלי טקסט]", postId: String(v.media?.id || "") });
+    }
+    for (const ev of entry?.messaging || []) {
+      const senderId = String(ev?.sender?.id || "");
+      const m = ev?.message;
+      if (!senderId || senderId === pageId) continue;
+      if (m && !m.is_echo && !m.is_self && !m.is_deleted && !m.is_unsupported) {
+        const quickReply = m.quick_reply?.payload ? String(m.quick_reply.payload) : undefined;
+        const text = String(quickReply || m.text || "").trim() || (m.attachments?.length ? igAttachment(String(m.attachments[0]?.type || "file")) : "");
+        if (text && m.mid) out.push({ kind: "messenger", pageId, id: String(m.mid), senderId, name: "", text, quickReply });
+      } else if (ev?.postback?.mid) {
+        const text = String(ev.postback.title || ev.postback.payload || "").trim();
+        if (text) out.push({ kind: "messenger", pageId, id: String(ev.postback.mid), senderId, name: "", text });
+      }
+    }
+  }
+  return out;
+}
+
+// The Instagram business account linked to the Page (null = none linked)
+export async function instagramOfPage(pageId: string, token: string): Promise<{ id: string; username: string } | null> {
+  const d = await graph(`${encodeURIComponent(pageId)}?fields=instagram_business_account{id,username}`, token);
+  const ig = d?.instagram_business_account;
+  return ig?.id ? { id: String(ig.id), username: String(ig.username || "") } : null;
+}
+
+// The permissions a token has; null = Meta won't say
+export async function tokenScopes(token: string): Promise<string[] | null> {
+  try {
+    const d = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, token);
+    return Array.isArray(d?.data?.scopes) ? d.data.scopes.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function instagramPost(mediaId: string, token: string): Promise<{ text: string; link: string }> {
+  if (!mediaId) return { text: "", link: "" };
+  try {
+    const d = await graph(`${encodeURIComponent(mediaId)}?fields=caption,permalink`, token);
+    return { text: String(d?.caption || ""), link: String(d?.permalink || "") };
+  } catch {
+    return { text: "", link: "" };
+  }
+}
+
+export async function instagramName(userId: string, token: string): Promise<string> {
+  try {
+    const d = await graph(`${encodeURIComponent(userId)}?fields=name,username`, token);
+    return String(d?.name || d?.username || "");
+  } catch {
+    return "";
+  }
+}
+
+export async function replyToInstagramComment(commentId: string, token: string, text: string): Promise<string | undefined> {
+  const d = await graph(`${encodeURIComponent(commentId)}/replies`, token, { method: "POST", body: { message: text.slice(0, 2000) } });
+  return d?.id ? String(d.id) : undefined;
+}
+
+// Instagram takes up to 1000 BYTES in one message (a Hebrew letter is 2), otherwise like Messenger
+export function answerToInstagram(userId: string, answer: { reply: string; options: string[]; images: string[] }): { body: any; text: string }[] {
+  const size = (t: string) => new TextEncoder().encode(t).length;
+  const out: { body: any; text: string }[] = [];
+  for (const { body, text } of answerToMessenger(userId, answer)) {
+    const { messaging_type: _type, ...rest } = body;
+    const whole = rest.message?.text;
+    if (!whole) {
+      out.push({ body: { ...rest, message: { attachment: { type: "image", payload: { url: rest.message.attachment.payload.url } } } }, text });
+      continue;
+    }
+    // whole words; a single word that is too long is cut by characters
+    const pieces: string[] = [];
+    let cur = "";
+    for (const word of whole.split(/(?<=\s)/)) {
+      if (size(cur + word) <= 950) {
+        cur += word;
+        continue;
+      }
+      if (cur.trim()) pieces.push(cur.trim());
+      cur = "";
+      for (const c of Array.from(word as string)) {
+        if (size(cur + c) > 950) {
+          pieces.push(cur);
+          cur = "";
+        }
+        cur += c;
+      }
+    }
+    if (cur.trim()) pieces.push(cur.trim());
+    pieces.forEach((t, i) => {
+      const last = i === pieces.length - 1;
+      out.push({ body: { ...rest, message: { text: t, ...(last && rest.message.quick_replies ? { quick_replies: rest.message.quick_replies } : {}) } }, text: last ? [t, ...(rest.message.quick_replies || []).map((q: any) => `• ${q.payload}`)].join("\n") : t });
+    });
+  }
+  return out;
+}
+
+// The app's "instagram" webhook, set from here when we hold the app's secret and it has none yet.
+// Returns the address it sends to (ours after setting it), or null when it can't be known.
+export async function instagramWebhookOf(appId: string, appSecret: string, callbackUrl: string, verifyToken: string): Promise<string | null> {
+  try {
+    const token = `${appId}|${appSecret}`;
+    const path = `${encodeURIComponent(appId)}/subscriptions`;
+    const d = await graph(path, token);
+    const now = (d?.data || []).find((x: any) => x?.object === "instagram");
+    const has: string[] = (now?.fields || []).map((f: any) => String(f?.name || f));
+    if (now?.callback_url && now.callback_url !== callbackUrl) return String(now.callback_url);
+    if (!["comments", "messages"].every((f) => has.includes(f)))
+      await graph(path, token, { method: "POST", body: { object: "instagram", callback_url: callbackUrl, verify_token: verifyToken, fields: Array.from(new Set([...has, "comments", "messages", "messaging_postbacks"])).join(",") } });
+    return callbackUrl;
+  } catch {
+    return null;
+  }
+}

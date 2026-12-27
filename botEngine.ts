@@ -50,6 +50,8 @@ export interface TurnInput {
   waContext?: { replyTo?: string; templateButton?: boolean; ad?: { headline?: string; body?: string; sourceUrl?: string; sourceType?: string; sourceId?: string; ctwaClid?: string } };
   // Facebook comment: the post / ad the comment is on (its text), so "כמה זה עולה?" is answered about it
   fbContext?: { postText?: string };
+  // channel fb_comment / messenger on Instagram: a comment there / a direct message
+  platform?: "instagram";
   // a late answer to messages that got none (a fault — Haim, 2026-11-15): when the customer wrote (ISO)
   late?: { since: string };
   // The staff asks the bot to carry on a chat now, without a new message from the customer (Haim, 2026-12-06 —
@@ -631,7 +633,7 @@ const HOLIDAYS_AHEAD = 60;
 // the prompt (copied from another branch / out of date) and gave no way to book. The hours here are
 // the screen's booking hours (the same the calendar and the WhatsApp bot use), and anyone who wants
 // an appointment gets the branch's own calendar link (brain.booking.link).
-function facebookBookingSection(brain: BotBrain, today: string, comment: boolean, bookingOn: boolean): string {
+function facebookBookingSection(brain: BotBrain, today: string, comment: boolean, bookingOn: boolean, instagram = false): string {
   const describe = (spec: string) =>
     ranges(spec)
       .map(([a, b]) => `${fromMinutes(a)}-${fromMinutes(b)}`)
@@ -655,7 +657,9 @@ function facebookBookingSection(brain: BotBrain, today: string, comment: boolean
   }
   if (link) {
     lines.push(
-      comment
+      comment && instagram
+        ? "- מי שרוצה לקבוע / לתאם תור — הזמן אותו לשלוח לנו הודעה פרטית כאן באינסטגרם (קישור בתגובה באינסטגרם לא נלחץ, אז אל תכתוב קישור)."
+        : comment
         ? `- מי שרוצה לקבוע / לתאם תור, או שואל מתי אפשר להגיע — כתוב בתגובה את הקישור ליומן לקביעת תור: ${link} (אפשר להוסיף שאפשר גם לשלוח לנו הודעה פרטית במסנג'ר).`
         : `- כשהלקוח רוצה לקבוע / לתאם תור — כתוב בתוך reply את הקישור ליומן לקביעת תור עצמית: ${link}` +
             (bookingOn ? " — ובנוסף הצע לתאם איתו כאן בצ'אט (ההוראה הזו גוברת על ההוראה לא להסתפק בקישור)." : ".")
@@ -759,12 +763,15 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
   const business = input.agent?.businessName || input.agent?.name || "העסק";
   const comment = input.channel === "fb_comment";
   const messenger = input.channel === "messenger";
+  const instagram = input.platform === "instagram";
   // the website and Facebook: the customer's phone isn't known / verified (only WhatsApp gives it)
   const web = input.channel === "web" || input.channel === "test" || comment || messenger;
   const where = comment
-    ? "בתגובה פומבית לפוסט / למודעה של העסק בפייסבוק — כל מי שרואה את הפוסט רואה גם את התשובה שלך"
+    ? `בתגובה פומבית לפוסט / למודעה של העסק ב${instagram ? "אינסטגרם" : "פייסבוק"} — כל מי שרואה את הפוסט רואה גם את התשובה שלך`
     : messenger
-      ? "בצ'אט פרטי במסנג'ר של דף הפייסבוק של העסק"
+      ? instagram
+        ? "בהודעות הפרטיות (DM) של חשבון האינסטגרם של העסק"
+        : "בצ'אט פרטי במסנג'ר של דף הפייסבוק של העסק"
       : web
         ? "בצ'אט באתר של העסק"
         : "בוואטסאפ (מספר הטלפון שלו ידוע ומאומת — אל תבקש אותו)";
@@ -792,7 +799,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
       : "",
     eventsSection(input.brain, now.date, !comment && !!ctx.hasBranches),
     weatherSection(input.weather, bookingOn, String(input.brain?.weather?.city || "").trim()),
-    comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn) : "",
+    comment || messenger ? facebookBookingSection(input.brain, now.date, comment, bookingOn, instagram) : "",
     input.resume
       ? `\n# המשך שיחה ביוזמת הצוות\nהצוות ביקש ממך להמשיך את השיחה הזו עכשיו, בלי הודעה חדשה מהלקוח — ההודעה האחרונה בהיסטוריה היא מה שנאמר עד כה. קרא את השיחה והמשך מהנקודה שנעצרה: כתוב ללקוח הודעה אחת קצרה וטבעית שמתקדמת לפתרון (למשל הצעת מועדים או אישור תור שכבר קיים), בלי להתנצל ובלי לפתוח מחדש בברכה ארוכה. אם הלקוח אמר שהוא צריך / קבע בסניף אחר — בדוק מיד עם branch_free_slots (ואם כבר יש לו שם תור, אשר לו אותו) ואל תעביר לנציג. אל תקבע ואל תבטל כלום לפני שהלקוח אישר בשאלה שלך.${input.resume.note ? `\nהנחיה מהצוות: ${String(input.resume.note).slice(0, 500)}` : ""}`
       : "",
@@ -800,7 +807,7 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
       ? `\n# תשובה באיחור\nהלקוח כתב ב-${showSlot(`${israelDateOf(input.late.since)}T${new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(input.late.since))}`)} ולא קיבל תשובה בגלל תקלה טכנית אצלנו. הודעת הלקוח למטה היא כל מה שכתב מאז. שורת התנצלות על העיכוב כבר נוספת מעל התשובה שלך — אל תתנצל שוב ואל תפתח בברכה ארוכה; ענה ישר עניינית על מה שכתב. אם ביקש משהו שתלוי בזמן (למשל תור להיום) — בדוק מחדש מה עוד אפשרי עכשיו.`
       : "",
     "\n# פתיחה ושם",
-    !isPlaceholderName(ctx.profileName) ? `שם הלקוח בפרופיל ${comment || messenger ? "הפייסבוק" : web ? "שמסר" : "הוואטסאפ"}: ${ctx.profileName}` : "",
+    !isPlaceholderName(ctx.profileName) ? `שם הלקוח בפרופיל ${instagram ? "האינסטגרם" : comment || messenger ? "הפייסבוק" : web ? "שמסר" : "הוואטסאפ"}: ${ctx.profileName}` : "",
     !isPlaceholderName(customer?.name) ? `שם הלקוח ב-CRM: ${customer.name}` : "",
     "- פנה ללקוח בשמו הפרטי. יש שני מקורות (הפרופיל וה-CRM) — בחר את מה שנראה כמו שם אמיתי של אדם (לא כינוי, אימוג'י, שם עסק או מספר). אם אף אחד לא נראה כמו שם — בלי שם. לעולם אל תפנה ללקוח במילה \"לקוח\" / \"לקוחה\" כאילו זה שמו.",
     "- בקביעת תור, customer_name = השם המלא של האדם (מהפרופיל / מה-CRM / ממה שאמר בשיחה, מה שנראה כמו שם אמיתי), לא \"לקוח\". אם אין שם אמיתי — שאל אותו לשמו לפני שאתה קובע.",
@@ -813,8 +820,8 @@ function systemPrompt(input: TurnInput, customer: any, phone: string, ctx: { fir
     "- ענה בעברית, קצר, חם ואנושי, בסגנון שבשכל. אל תמציא מידע שלא כתוב כאן; כשלא יודעים — אמור בכנות שאין לך את המידע כרגע. אל תכתוב בתשובה הצעה לפנות לנציג / שנציג יחזור אליו — רק הוסף ל-options את \"🙋 לדבר עם נציג\", והלקוח יבחר אם לבקש.",
     "- השתמש במה שאתה יודע על הלקוח: פנה בשמו, ואם יש לו הזמנה פתוחה / תור קרוב / קמפיין שקיבל — התייחס לזה כשזה רלוונטי, גם לפני שהוא שואל.",
     comment
-      ? "- תגובה פומבית בפייסבוק (Haim: עונים על כל תגובה, רק בתגובה עצמה): ענה קצר — עד 2–3 שורות — ולעניין, על מה שנשאל. אין כאן תפריט וכפתורים: אל תכתוב \"אפשר לבחור מהתפריט\" או משהו דומה, ו-options תמיד []. אל תבקש מספר טלפון או פרטים אישיים ואל תכתוב פרטים אישיים של הלקוח (תורים, רכישות) — כולם רואים. אי אפשר לקבוע / לשנות תור בתגובה: מי שרוצה לתאם, לקבל הצעה אישית או לדבר עם מישהו — הזמן אותו לשלוח לנו הודעה פרטית במסנג'ר (או בוואטסאפ, אם המספר כתוב בשכל)" +
-        (String(input.brain.booking.link || "").trim() ? ", ולקביעת תור — כתוב גם את הקישור ליומן מ\"שעות קבלה לבדיקות וקישור ליומן\"" : "") +
+      ? `- תגובה פומבית ב${instagram ? "אינסטגרם" : "פייסבוק"} (Haim: עונים על כל תגובה, רק בתגובה עצמה): ענה קצר — עד 2–3 שורות — ולעניין, על מה שנשאל. אין כאן תפריט וכפתורים: אל תכתוב "אפשר לבחור מהתפריט" או משהו דומה, ו-options תמיד []. אל תבקש מספר טלפון או פרטים אישיים ואל תכתוב פרטים אישיים של הלקוח (תורים, רכישות) — כולם רואים. אי אפשר לקבוע / לשנות תור בתגובה: מי שרוצה לתאם, לקבל הצעה אישית או לדבר עם מישהו — הזמן אותו לשלוח לנו הודעה פרטית ${instagram ? "כאן באינסטגרם" : "במסנג'ר"} (או בוואטסאפ, אם המספר כתוב בשכל)` +
+        (!instagram && String(input.brain.booking.link || "").trim() ? ", ולקביעת תור — כתוב גם את הקישור ליומן מ\"שעות קבלה לבדיקות וקישור ליומן\"" : "") +
         ". תגובה שהיא רק תיוג של חבר, אימוג'י, \"👍\" או מילה כמו \"מהמם\" — ענה בתודה קצרה וחמה (למשל \"תודה רבה! 🙏\"), בלי ברכת פתיחה ארוכה."
       : "",
     // Haim, 2026-11-13: on the website it asked "your full name and phone" though it knew her name,
