@@ -62,6 +62,8 @@ export interface BotBrain {
   // the same for the Instagram account linked to the Page (comments + direct messages)
   nativeInstagram?: boolean;
   lastIgMessageAt?: string;
+  // the account as Meta last gave it, for when Meta doesn't answer
+  igAccount?: { id: string; username: string };
   lastIgError?: { at: string; what: string; message: string };
   qa: BotQa[];
   booking: BookingHours;

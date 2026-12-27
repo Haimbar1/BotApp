@@ -4375,18 +4375,39 @@ export async function createApp() {
   async function instagramOf(tenant: string, fresh = false): Promise<{ id: string; username: string } | null> {
     const hit = igAccounts.get(tenant);
     if (!fresh && hit && hit.until > Date.now()) return hit.account;
-    const pageId = (await tenantSecret("FB_PAGE_ID", tenant)).trim();
-    const token = (await tenantSecret("FB_PAGE_ACCESS_TOKEN", tenant)).trim();
-    if (!pageId || !token) return null;
-    try {
-      const account = await instagramOfPage(pageId, await pageAccessToken(pageId, token));
-      igAccounts.set(tenant, { until: Date.now() + (account ? 3600000 : 300000), account });
-      return account;
-    } catch (e) {
-      if (fresh) throw e;
-      igAccounts.set(tenant, { until: Date.now() + 300000, account: hit?.account || null });
-      return hit?.account || null;
+    const { pageId, tokens } = await igTokens(tenant);
+    if (!pageId || !tokens.length) return null;
+    const agentIds = readAgents().filter((a: any) => agentTenant(a) === tenant).map((a: any) => String(a.id));
+    let error: any;
+    // each token, and once more: one slow answer from Meta (2026-12-27) must not leave a customer without one
+    for (const token of [...tokens, tokens[0]]) {
+      try {
+        const account = await instagramOfPage(pageId, token);
+        if (!account) {
+          error = undefined;
+          continue;
+        }
+        igAccounts.set(tenant, { until: Date.now() + 3600000, account });
+        await Promise.all(agentIds.map(async (id) => {
+          const known = (await getBrain(id)).igAccount;
+          if (known?.id !== account.id || known?.username !== account.username) await noteBrainFields(id, { igAccount: account });
+        })).catch(() => {});
+        return account;
+      } catch (e: any) {
+        error = e;
+        console.warn(`[IG] Meta didn't give the account of business ${tenant}: ${e?.message}`);
+      }
     }
+    // Meta didn't answer: the account as last known, else the id entered in the portal
+    let account: { id: string; username: string } | null = null;
+    if (error) {
+      const brains = await Promise.all(agentIds.map((id) => getBrain(id).catch(() => null)));
+      const entered = (await tenantSecret("INSTAGRAM_BUSINESS_ACCOUNT_ID", tenant)).trim();
+      account = hit?.account || brains.find((b) => b?.igAccount)?.igAccount || (entered ? { id: entered, username: "" } : null);
+    }
+    igAccounts.set(tenant, { until: Date.now() + (error && !account ? 20000 : 300000), account });
+    if (error && !account && fresh) throw error;
+    return account;
   }
   // Both vault tokens as Page tokens. Which of the two apps has the Instagram permissions differs per
   // business, so a refused call is tried with the other one.
@@ -4511,23 +4532,25 @@ export async function createApp() {
     let account: { id: string; username: string } | null = null;
     let error = "";
     let missing: string[] = [];
+    let slow = false;
     if (!tenant) error = "הבוט לא משויך לעסק בפורטל";
     else {
       try {
         const { pageId, tokens } = await igTokens(tenant);
         if (!pageId || !tokens.length) error = "חסר מזהה דף / טוקן בפורטל";
         else {
-          account = await instagramOf(tenant, true);
-          const scopes = await Promise.all(tokens.map(tokenScopes));
+          const [found, scopes] = await Promise.all([instagramOf(tenant, true), Promise.all(tokens.map(tokenScopes))]);
+          account = found;
           const known = scopes.filter(Boolean) as string[][];
           // said only when every token could be read
           if (known.length === tokens.length) missing = ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"].filter((x) => !known.some((k) => k.includes(x)));
         }
       } catch (e: any) {
-        error = String(e?.message || e).slice(0, 400);
+        slow = e?.name === "TimeoutError";
+        error = slow ? "פייסבוק לא ענה בזמן. לחצו \"בדוק שוב\"" : String(e?.message || e).slice(0, 400);
       }
     }
-    res.json({ success: true, account, missing, error });
+    res.json({ success: true, account, missing, error, slow });
   });
 
   // Meta checks the address once when it's set in the app (any of BotApp's verify tokens)

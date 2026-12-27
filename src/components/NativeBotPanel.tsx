@@ -910,10 +910,11 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
 // Instagram (comments + direct messages) of the account linked to the business's Page. n8n never
 // answered there, so the switch can be turned on before the first event arrives.
 function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId: string; brain: Brain; saving: boolean; request: Request; onSwitch: (on: boolean) => void }) {
-  const [st, setSt] = useState<{ account: { id: string; username: string } | null; missing: string[]; error: string } | null>(null);
+  const [st, setSt] = useState<{ account: { id: string; username: string } | null; missing: string[]; error: string; slow?: boolean } | null>(null);
   const [arrivedAt, setArrivedAt] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [lines, setLines] = useState<{ ok: boolean; text: string }[]>([]);
+  const [again, setAgain] = useState(0);
   const lastAt = brain.lastIgMessageAt || arrivedAt;
   useEffect(() => {
     let live = true;
@@ -928,8 +929,9 @@ function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId:
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId]);
-  const accountOk = !!st?.account;
+  }, [agentId, again]);
+  // Meta being slow right now doesn't hold the switch
+  const accountOk = !!st?.account || !!st?.slow;
   useEffect(() => {
     if (lastAt || !accountOk) return;
     let live = true;
@@ -976,6 +978,9 @@ function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId:
           <span className="text-emerald-300 font-bold"><bdi>@{st.account.username || st.account.id}</bdi> ✓</span>
         ) : (
           <span className="text-amber-300 font-bold">{st.error || "אין חשבון אינסטגרם עסקי שמחובר לדף הפייסבוק. מחברים בדף הפייסבוק ← הגדרות ← חשבונות מקושרים ← Instagram"}</span>
+        )}
+        {st && !st.account && (
+          <button type="button" onClick={() => setAgain(again + 1)} className={`${btn} mr-2 border-slate-600 text-slate-200 bg-slate-800/60`}>🔄 בדוק שוב</button>
         )}
         {!!st?.missing.length && (
           <div className="text-[10.5px] text-amber-300 font-bold">

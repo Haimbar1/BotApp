@@ -61,12 +61,12 @@ export function incomingFacebook(payload: any): IncomingFb[] {
   return out;
 }
 
-async function graph(path: string, token: string, init: { method?: string; body?: any } = {}): Promise<any> {
+async function graph(path: string, token: string, init: { method?: string; body?: any; timeout?: number } = {}): Promise<any> {
   const r = await fetch(`${GRAPH}/${path}`, {
     method: init.method || "GET",
     headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },
     ...(init.body ? { body: JSON.stringify(init.body) } : {}),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(init.timeout || 15000),
   });
   const data: any = await r.json().catch(() => ({}));
   if (!r.ok || data?.error) throw new Error(data?.error?.message || `Meta ${r.status}`);
@@ -107,8 +107,9 @@ export async function pageAccessToken(pageId: string, token: string): Promise<st
   try {
     const d = await graph(`${encodeURIComponent(pageId)}?fields=access_token`, token);
     if (d?.access_token) pageToken = String(d.access_token);
-  } catch {
-    /* use the token as it is */
+  } catch (e: any) {
+    // use the token as it is; a slow Meta says nothing about it, so it's asked again next time
+    if (e?.name === "TimeoutError") return token;
   }
   pageTokens.set(key, { at: Date.now(), token: pageToken });
   return pageToken;
@@ -244,7 +245,7 @@ export function incomingInstagram(payload: any): IncomingFb[] {
 
 // The Instagram business account linked to the Page (null = none linked)
 export async function instagramOfPage(pageId: string, token: string): Promise<{ id: string; username: string } | null> {
-  const d = await graph(`${encodeURIComponent(pageId)}?fields=instagram_business_account{id,username}`, token);
+  const d = await graph(`${encodeURIComponent(pageId)}?fields=instagram_business_account{id,username}`, token, { timeout: 6000 });
   const ig = d?.instagram_business_account;
   return ig?.id ? { id: String(ig.id), username: String(ig.username || "") } : null;
 }
@@ -252,7 +253,7 @@ export async function instagramOfPage(pageId: string, token: string): Promise<{ 
 // The permissions a token has; null = Meta won't say
 export async function tokenScopes(token: string): Promise<string[] | null> {
   try {
-    const d = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, token);
+    const d = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, token, { timeout: 6000 });
     return Array.isArray(d?.data?.scopes) ? d.data.scopes.map(String) : null;
   } catch {
     return null;
