@@ -30,7 +30,7 @@ import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, age
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
-import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, type IncomingFb } from "./facebook.js";
+import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, instagramEventKinds, instagramInbox, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
@@ -4494,28 +4494,46 @@ export async function createApp() {
     const ourIds = new Set(accounts.map((x) => x.account?.id).filter(Boolean));
     const ourNames = new Set(accounts.map((x) => x.account?.username.toLowerCase()).filter(Boolean));
     const on = new Set(await instagramAgentIds());
-    for (const m of incomingInstagram(payload)) {
-      if (ourIds.has(m.senderId) || (m.name && ourNames.has(m.name.toLowerCase()))) continue;
-      const tenant = accounts.find((x) => x.account?.id === m.pageId)?.tenant;
-      if (!tenant) {
-        console.warn(`[IG] a ${m.kind} to account ${m.pageId} not answered — no business has it linked to its Page`);
-        continue;
-      }
-      const agents = readAgents().filter((a: any) => agentTenant(a) === tenant);
-      await Promise.all(agents.map((a: any) => noteIgArrival(String(a.id)).catch(() => {})));
+    for (const entry of payload?.entry || []) {
+      const kinds = instagramEventKinds(entry).join(", ") || "empty";
+      const tenant = accounts.find((x) => x.account?.id === String(entry?.id || ""))?.tenant;
+      const agents = tenant ? readAgents().filter((a: any) => agentTenant(a) === tenant) : [];
+      const outcomes: string[] = [];
+      const messages = incomingInstagram({ object: "instagram", entry: [entry] });
+      if (!tenant) outcomes.push("no business has this account linked to its Page");
+      else if (!messages.length) outcomes.push("nothing to answer in it");
+      else await Promise.all(agents.map((a: any) => noteIgArrival(String(a.id)).catch(() => {})));
       const agent = agents.find((a: any) => on.has(String(a.id)) && !isStopped(a));
-      if (!agent) {
-        console.log(`[IG] a ${m.kind} of business ${tenant} not answered — the Instagram switch is off`);
-        continue;
+      for (const m of tenant ? messages : []) {
+        if (ourIds.has(m.senderId) || (m.name && ourNames.has(m.name.toLowerCase()))) {
+          outcomes.push("written by one of our own accounts");
+          continue;
+        }
+        if (!agent) {
+          outcomes.push("the Instagram switch is off");
+          continue;
+        }
+        if (!(await claimWaMessage(`ig_${m.id}`).catch(() => false))) {
+          outcomes.push("taken already");
+          continue;
+        }
+        if (m.kind === "comment" && !(await mayAnswerComment(m))) {
+          outcomes.push("5 answers this hour already");
+          continue;
+        }
+        try {
+          const { pageId, tokens } = await igTokens(tenant!);
+          await answerInstagram(agent, m, pageId, tokens);
+        } catch (e: any) {
+          console.error(`[IG] answering the ${m.kind} failed:`, e?.message || e);
+          outcomes.push("answering failed");
+        }
       }
-      if (!(await claimWaMessage(`ig_${m.id}`).catch(() => false))) continue;
-      if (m.kind === "comment" && !(await mayAnswerComment(m))) continue;
-      try {
-        const { pageId, tokens } = await igTokens(tenant);
-        await answerInstagram(agent, m, pageId, tokens);
-      } catch (e: any) {
-        console.error(`[IG] answering the ${m.kind} failed:`, e?.message || e);
-      }
+      const why = Array.from(new Set(outcomes)).join(" · ");
+      console.log(`[IG] ${kinds} to account ${entry?.id} (business ${tenant || "?"})${why ? ` — not answered: ${why}` : ""}`);
+      // read receipts and our own echoes would hide the event that matters
+      if (messages.length || (entry?.standby || []).length || (entry?.changes || []).length)
+        await Promise.all(agents.map((a: any) => noteBrainFields(String(a.id), { lastIgEvent: { at: new Date().toISOString(), what: kinds.slice(0, 200), why } }).catch(() => {})));
     }
   }
 
@@ -4526,20 +4544,22 @@ export async function createApp() {
     if (!agent) return;
     if (req.query.arrived) {
       const b = await getBrain(String(agent.id)).catch(() => null);
-      return res.json({ success: !!b, lastIgMessageAt: b?.lastIgMessageAt || "" });
+      return res.json({ success: !!b, lastIgMessageAt: b?.lastIgMessageAt || "", lastIgEvent: b?.lastIgEvent || null });
     }
     const tenant = agentTenant(agent);
     let account: { id: string; username: string } | null = null;
     let error = "";
     let missing: string[] = [];
     let slow = false;
+    let inbox: { error: string; lastAt: string } | null = null;
     if (!tenant) error = "הבוט לא משויך לעסק בפורטל";
     else {
       try {
         const { pageId, tokens } = await igTokens(tenant);
         if (!pageId || !tokens.length) error = "חסר מזהה דף / טוקן בפורטל";
         else {
-          const [found, scopes] = await Promise.all([instagramOf(tenant, true), Promise.all(tokens.map(tokenScopes))]);
+          const [found, scopes, boxes] = await Promise.all([instagramOf(tenant, true), Promise.all(tokens.map(tokenScopes)), Promise.all(tokens.map((t) => instagramInbox(pageId, t)))]);
+          inbox = boxes.find((b) => !b.error) || boxes[0];
           account = found;
           const known = scopes.filter(Boolean) as string[][];
           // said only when every token could be read
@@ -4550,7 +4570,7 @@ export async function createApp() {
         error = slow ? "פייסבוק לא ענה בזמן. לחצו \"בדוק שוב\"" : String(e?.message || e).slice(0, 400);
       }
     }
-    res.json({ success: true, account, missing, error, slow });
+    res.json({ success: true, account, missing, error, slow, inbox });
   });
 
   // Meta checks the address once when it's set in the app (any of BotApp's verify tokens)
@@ -4686,6 +4706,8 @@ export async function createApp() {
       let a = { id: "", name: "" };
       try {
         a = await tokenApp(token);
+        // one connected app is enough; a second one would only send the same events again
+        if (ig && apps.some((x) => x.ok)) break;
         if (apps.some((x) => x.id === a.id && x.ok)) continue;
         const { already } = await connectPage(pageId, await pageAccessToken(pageId, token), a.id);
         const hook = a.id === process.env.META_APP_ID && process.env.META_APP_SECRET

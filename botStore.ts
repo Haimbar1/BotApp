@@ -64,6 +64,8 @@ export interface BotBrain {
   lastIgMessageAt?: string;
   // the account as Meta last gave it, for when Meta doesn't answer
   igAccount?: { id: string; username: string };
+  // the last thing Instagram sent here, whatever it was, and why it got no answer ("" = answered)
+  lastIgEvent?: { at: string; what: string; why: string };
   lastIgError?: { at: string; what: string; message: string };
   qa: BotQa[];
   booking: BookingHours;

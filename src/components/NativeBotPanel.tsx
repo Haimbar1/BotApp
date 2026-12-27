@@ -18,6 +18,7 @@ interface Brain {
   lastWaTiming?: { at: string; total: number; transcribe?: number; customer: number; ai: number[]; tools: { name: string; ms: number }[]; send: number; error?: string; nothingSent?: boolean; model?: string };
   nativeInstagram?: boolean;
   lastIgMessageAt?: string;
+  lastIgEvent?: { at: string; what: string; why: string };
   lastIgError?: { at: string; what: string; message: string };
   nativeFacebook?: boolean;
   lastFbMessageAt?: string;
@@ -907,19 +908,32 @@ function FacebookCard({ agentId, brain, saving, request, onSwitch }: { agentId: 
   );
 }
 
+// Why Instagram's last event got no answer, as the server notes it
+const IG_WHY: Record<string, string> = {
+  "nothing to answer in it": "אין בו הודעה של לקוח",
+  "written by one of our own accounts": "נכתב מאחד החשבונות של העסק, ולהם הבוט לא עונה",
+  "the Instagram switch is off": "הבוט באינסטגרם היה כבוי",
+  "taken already": "כבר טופל",
+  "5 answers this hour already": "כבר נענה 5 פעמים בשעה הזאת",
+  "answering failed": "התשובה נכשלה",
+};
+
 // Instagram (comments + direct messages) of the account linked to the business's Page. n8n never
 // answered there, so the switch can be turned on before the first event arrives.
 function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId: string; brain: Brain; saving: boolean; request: Request; onSwitch: (on: boolean) => void }) {
-  const [st, setSt] = useState<{ account: { id: string; username: string } | null; missing: string[]; error: string; slow?: boolean } | null>(null);
+  const [st, setSt] = useState<{ account: { id: string; username: string } | null; missing: string[]; error: string; slow?: boolean; inbox?: { error: string; lastAt: string } | null } | null>(null);
   const [arrivedAt, setArrivedAt] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [lines, setLines] = useState<{ ok: boolean; text: string }[]>([]);
+  const [event, setEvent] = useState<Brain["lastIgEvent"] | null>(null);
+  const lastEvent = event || brain.lastIgEvent;
   const [again, setAgain] = useState(0);
   const lastAt = brain.lastIgMessageAt || arrivedAt;
   useEffect(() => {
     let live = true;
     setSt(null);
     setArrivedAt("");
+    setEvent(null);
     setLines([]);
     request(`/api/instagram/status?agentId=${encodeURIComponent(agentId)}`)
       .then((r) => r.json())
@@ -939,7 +953,11 @@ function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId:
       if (document.hidden) return;
       request(`/api/instagram/status?arrived=1&agentId=${encodeURIComponent(agentId)}`)
         .then((r) => r.json())
-        .then((d) => live && d?.lastIgMessageAt && setArrivedAt(d.lastIgMessageAt))
+        .then((d) => {
+          if (!live) return;
+          if (d?.lastIgMessageAt) setArrivedAt(d.lastIgMessageAt);
+          if (d?.lastIgEvent) setEvent(d.lastIgEvent);
+        })
         .catch(() => {});
     }, 10000);
     return () => {
@@ -996,6 +1014,16 @@ function InstagramCard({ agentId, brain, saving, request, onSwitch }: { agentId:
             <div className="text-[10.5px] text-slate-500">
               באפליקציה ב-developers.facebook.com ← Webhooks ← <b>Instagram</b>: כתובת <span dir="ltr" className="select-all text-slate-300">https://app.smartesek.com/api/webhooks/facebook</span>, Verify Token{" "}
               <span dir="ltr" className="select-all text-slate-300">{BOTAPP_VERIFY_TOKEN}</span>, עם comments ו-messages. האפליקציה צריכה להיות במצב Live. ובאינסטגרם בטלפון ← הגדרות ← הודעות ותגובות לסטורי ← בקרת הודעות ← כלים מחוברים ← להדליק "אפשר גישה להודעות".
+            </div>
+          )}
+          {lastEvent && (
+            <div className="text-[10.5px] text-slate-400" dir="auto">
+              האירוע האחרון מאינסטגרם ({showDate(lastEvent.at)}): <bdi>{lastEvent.what}</bdi> — {lastEvent.why ? `לא נענה: ${lastEvent.why.split(" · ").map((w) => IG_WHY[w] || w).join(", ")}` : "טופל ✓"}
+            </div>
+          )}
+          {st?.inbox && (
+            <div className={`text-[10.5px] ${st.inbox.error ? "text-amber-300 font-bold" : "text-slate-400"}`} dir="auto">
+              {st.inbox.error ? `אינסטגרם לא נותן לבוט גישה להודעות הפרטיות: ${st.inbox.error}` : `גישה להודעות הפרטיות: יש ✓${st.inbox.lastAt ? ` (ההודעה האחרונה בתיבה: ${showDate(st.inbox.lastAt)})` : " (התיבה ריקה)"}`}
             </div>
           )}
           <button type="button" disabled={connecting} onClick={connect} className={`${btn} mt-2 border-slate-600 text-slate-200 bg-slate-800/60`}>

@@ -339,3 +339,26 @@ export async function instagramWebhookOf(appId: string, appSecret: string, callb
     return null;
   }
 }
+
+// What an Instagram payload holds, without the customers' words — for the log and the bot's card
+export function instagramEventKinds(entry: any): string[] {
+  const kinds = (entry?.changes || []).map((c: any) => String(c?.field || "?"));
+  for (const ev of entry?.messaging || []) {
+    const m = ev?.message;
+    kinds.push(m ? (m.is_echo || m.is_self ? "message echo" : m.is_deleted ? "message deleted" : m.is_unsupported ? "message unsupported" : "message") : ev?.postback ? "postback" : ev?.read ? "read" : ev?.reaction ? "reaction" : "other");
+  }
+  // the lighter form Meta sends to an app that isn't the conversation's owner
+  for (const _ of entry?.standby || []) kinds.push("standby");
+  return kinds;
+}
+
+// Can the bot reach the account's direct messages at all ("Allow access to messages" in the Instagram
+// app)? "" = yes, else Meta's own words. lastAt = when the newest conversation moved.
+export async function instagramInbox(pageId: string, token: string): Promise<{ error: string; lastAt: string }> {
+  try {
+    const d = await graph(`${encodeURIComponent(pageId)}/conversations?platform=instagram&fields=updated_time&limit=1`, token, { timeout: 8000 });
+    return { error: "", lastAt: String(d?.data?.[0]?.updated_time || "") };
+  } catch (e: any) {
+    return { error: e?.name === "TimeoutError" ? "פייסבוק לא ענה בזמן" : String(e?.message || e).slice(0, 300), lastAt: "" };
+  }
+}
