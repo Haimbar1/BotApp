@@ -178,7 +178,6 @@ const apiFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<R
 };
 
 const DEFAULT_POST_WEBHOOK_URL = "https://n8n.srv1239769.hstgr.cloud/webhook/be853a5a-7092-4d75-88e8-d846e604e661";
-const DEFAULT_GET_WEBHOOK_URL = "https://n8n.srv1239769.hstgr.cloud/webhook/eacddf0e-4128-4097-8d47-62c142d05283";
 const DEFAULT_WEBHOOK_URL = DEFAULT_POST_WEBHOOK_URL;
 
 const RECOMMENDED_EMOJIS_BY_PART: Record<string, { label: string; emojis: string[] }[]> = {
@@ -519,7 +518,6 @@ export default function App() {
   
   // Loading & Sync states
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [isPullingAll, setIsPullingAll] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<"idle" | "success" | "error">("idle");
   const [syncMessage, setSyncMessage] = useState<string>("");
   const [showPayload, setShowPayload] = useState<boolean>(false);
@@ -1987,7 +1985,7 @@ export default function App() {
       whatsappNumber: waNum,
       welcomeMessage: welcomeMsg,
       conversationFlow: flowText,
-      webhookUrl: "https://n8n.srv1239769.hstgr.cloud/webhook/65325d34-0c9e-4cc3-8b7c-c03c47105b3a"
+      webhookUrl: "https://app.smartesek.com/api/public/chat"
     };
 
     if (typeof (window as any).OpticsBotWidgetUpdate === "function") {
@@ -4417,35 +4415,6 @@ ${videos || "(לא הוגדר)"}
       syncErrorMessage = tier1Err?.message || String(tier1Err);
     }
 
-    // -------------------------------------------------------------
-    // Tier 2: Direct Webhook POST fallback (Matches client-to-webhook pattern)
-    // -------------------------------------------------------------
-    if (!syncSuccess) {
-      try {
-        const targetWebhookUrl = (webhookUrl && webhookUrl.trim().length > 5) ? webhookUrl.trim() : DEFAULT_POST_WEBHOOK_URL;
-        const directPostUrl = `${targetWebhookUrl}${targetWebhookUrl.includes("?") ? "&" : "?"}botId=${encodeURIComponent(currentBotId || "*")}`;
-        console.log(`[CLIENT] [Tier 2 Fallback] Syncing directly to Webhook: "${directPostUrl}"`);
-        const directResponse = await fetch(directPostUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/plain, */*"
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (directResponse.ok) {
-          syncSuccess = true;
-          console.log(`[CLIENT] [Tier 2] Direct Webhook sync succeeded!`);
-        } else {
-          const directText = await directResponse.text().catch(() => "");
-          console.warn(`[CLIENT] [Tier 2] Direct Webhook returned HTTP ${directResponse.status}: ${directText}`);
-        }
-      } catch (tier2Err: any) {
-        console.warn("[CLIENT] Tier 2 direct webhook failed:", tier2Err);
-      }
-    }
-
     // Final outcome handling
     if (syncSuccess) {
       setSyncStatus("success");
@@ -4479,7 +4448,7 @@ ${videos || "(לא הוגדר)"}
       }
     } else {
       setSyncStatus("error");
-      setSyncMessage(syncErrorMessage || "נכשל בסנכרון השכל וההגדרות מול ה-Webhook");
+      setSyncMessage(syncErrorMessage || "שמירת ההגדרות בשרת נכשלה");
     }
 
     setIsSyncing(false);
@@ -4608,530 +4577,6 @@ ${videos || "(לא הוגדר)"}
       setDirtyAgents(prev => ({ ...prev, [promptBuilderBackup.id]: false }));
     }
     setShowPromptBuilder(false);
-  };
-
-  // Pull configurations FROM n8n Webhook GET URL and update local fields (Multi-Tier Resilient Pipeline)
-  const handlePullConfigFromN8n = async () => {
-    setIsSyncing(true);
-    setSyncStatus("idle");
-    setSyncMessage("");
-    
-    try {
-      const fetchUrl = (webhookUrl && webhookUrl !== DEFAULT_POST_WEBHOOK_URL) ? webhookUrl : DEFAULT_GET_WEBHOOK_URL;
-      console.log("[CLIENT] Pulling live settings from n8n GET endpoint proxy with URL:", fetchUrl, "for Bot ID:", botId);
-      
-      let fetchedRawData: any = null;
-
-      // Tier 1: Try backend proxy /api/fetch-config
-      try {
-        const res = await apiFetch(`/api/fetch-config?url=${encodeURIComponent(fetchUrl)}&botId=${encodeURIComponent(botId)}`, {
-          headers: {
-            "Authorization": `Bearer ${sessionToken}`
-          }
-        });
-        if (res.ok) {
-          const result = await res.json();
-          if (result.success && result.data) {
-            fetchedRawData = result.data;
-          }
-        }
-      } catch (tier1Err) {
-        console.warn("[CLIENT] Tier 1 proxy fetch-config failed, falling back to direct GET:", tier1Err);
-      }
-
-      // Tier 2: Direct Webhook GET fallback (same pattern as chats)
-      if (!fetchedRawData) {
-        try {
-          const directGetUrl = `${fetchUrl}${fetchUrl.includes("?") ? "&" : "?"}botId=${encodeURIComponent(botId || "*")}`;
-          console.log(`[CLIENT] [Tier 2 Fallback] Fetching config directly from Webhook: "${directGetUrl}"`);
-          const directRes = await fetch(directGetUrl, { method: "GET" });
-          if (directRes.ok) {
-            fetchedRawData = await directRes.json();
-          }
-        } catch (tier2Err) {
-          console.warn("[CLIENT] Tier 2 direct GET failed:", tier2Err);
-        }
-      }
-
-      if (fetchedRawData) {
-        let raw = fetchedRawData;
-        
-        // If n8n returns an array, unpack the first element
-        if (Array.isArray(raw)) {
-          // If multiple, try to find matching botId
-          const matched = raw.find((item: any) => {
-            const itemBotId = String(item.botId || item["Bot ID"] || item.id || "").trim();
-            return itemBotId === String(botId).trim();
-          });
-          raw = matched || raw[0] || {};
-        }
-        
-        // Smart keys parser (supports English, Hebrew, space variations, and safely handles numbers)
-        const getVal = (keys: string[]): string => {
-          for (const k of keys) {
-            if (raw[k] !== undefined && raw[k] !== null) {
-              return String(raw[k]).trim();
-            }
-          }
-          return "";
-        };
-
-        const pulledOwnerName = getVal(["ownerName", "שם בעל העסק", "Owner Name"]);
-        const pulledBusinessName = getVal(["businessName", "שם העסק", "Business Name"]);
-        const pulledOwnerPhone = getVal(["ownerPhone", "טלפון בעל העסק", "Owne Phone", "Owner Phone"]);
-        const pulledBotId = getVal(["botId", "Bot ID"]);
-        const pulledAgentTypeRaw = getVal(["agentType", "סוג", "סוג הבוט", "Type"]);
-        const pulledAgentType: "sales" | "support" = (pulledAgentTypeRaw.includes("תמיכה") || pulledAgentTypeRaw.toLowerCase().includes("support")) ? "support" : "sales";
-        const pulledNameRaw = getVal(["name", "שם", "שם הבוט", "Name"]);
-        const pulledName = pulledNameRaw || (pulledBusinessName ? `${pulledBusinessName} _ ${pulledAgentType === "support" ? "תמיכה טכנית" : "מכירות"}` : "");
-        const pulledWhatsappInstance = getVal([
-          "whatsappInstance", 
-          "שם ואטסאפ instance", 
-          "שם ואטסאפ instance ", 
-          "שם וואטסאפ instance", 
-          "שם וואטסאפ instance ",
-          "WhatsApp Instance Name"
-        ]);
-        const pulledBusinessPrompt = getVal([
-          "businessPrompt",
-          "Business Prompt",
-          "Prompt",
-          "prompt",
-          "systemPrompt",
-          "System Prompt",
-          "פרומפט עיסקי",
-          "פרומפט עסקי",
-          "פרומפט",
-          "שכל",
-          "שכל הבוט",
-          "הנחיות",
-          "הנחיות לבוט"
-        ]);
-        const pulledKey = getVal(["key", "Key", "מפתח"]);
-        const pulledSendPulseBotId = getVal(["sendPulseBotId", "SendPulse Bot ID"]);
-        const pulledLeadFollowUpDays = getVal(["leadFollowUpDays", "זמן למעקב אחרי ליד בימים", "Days to Floow up", "Days to Follow up"]) || "3";
-        const pulledAgentEmail = getVal(["agentEmail", "mail", "email", "אימייל משויך לסוכן", "אימייל משויך", "אימייל"]);
-        const pulledStatusRaw = getVal(["status", "Status", "מצב", "סטטוס", "מצב בוט"]);
-        const pulledStatus = (pulledStatusRaw.toLowerCase().includes("not") || pulledStatusRaw.includes("לא פעיל")) ? "Not Active" : "Active";
-
-        const pulledWelcomeMessage = getVal(["FirstMessage", "firstMessage", "First Message", "first_message", "welcomeMessage", "הודעת פתיחה", "Welcome Message"]);
-        const pulledBotIdentity = getVal(["botIdentity", "זהות הבוט", "Bot Identity"]);
-        const pulledCoursesInfo = getVal(["coursesInfo", "מה אני מוכר — קורסים", "מה אני מוכר - קורסים", "מה אני מוכר", "Sale Products ", "Sale Products"]);
-        const pulledKidsCourses = getVal(["kidsCourses", "קהל יעד", "קורסי ילדים", "קורסים לילדים", "Audience ", "Audience", "Services ", "Services"]);
-        const pulledConversationFlow = getVal(["conversationFlow", "זרימת שיחה", "תסריט שיחה", "Conversation Flow"]);
-        const pulledWritingStyle = getVal(["writingStyle", "טון ואופן כתיבה", "סגנון כתיבה", "Tone"]);
-        const pulledFaqAnswers = getVal(["faqAnswers", "תשובות לשאלות נפוצות", "שאלות נפוצות", "FAQ"]);
-        const pulledWhatNotToDo = getVal(["whatNotToDo", "מה לא לעשות", "איסורים", "Not allowed ", "Not allowed"]);
-        const pulledSyllabusLinks = getVal(["syllabusLinks", "לינקים לסילבוסים", "קישורים לסילבוסים", "Broshures Links", "Brochures Links"]);
-        const pulledHumanEscalation = getVal(["humanEscalation", "אסקלציה לאנוש", "העברה לאנוש", "Escelation To Human ", "Escalation To Human"]);
-        const pulledImagesInfo = getVal(["imagesInfo", "תמונות וגלריה", "image", "images", "gallery", "תמונות", "גלריה", "Pics"]);
-        const pulledVideosInfo = getVal(["videosInfo", "סרטוני וידאו", "video", "videos", "סרטונים", "וידאו", "Video"]);
-
-        // If pulled data has no separate fields, extract from unified businessPrompt
-        let finalWelcomeMessage = pulledWelcomeMessage;
-        let finalBotIdentity = pulledBotIdentity;
-        let finalCoursesInfo = pulledCoursesInfo;
-        let finalKidsCourses = pulledKidsCourses;
-        let finalConversationFlow = pulledConversationFlow;
-        let finalWritingStyle = pulledWritingStyle;
-        let finalFaqAnswers = pulledFaqAnswers;
-        let finalWhatNotToDo = pulledWhatNotToDo;
-        let finalSyllabusLinks = pulledSyllabusLinks;
-        let finalHumanEscalation = pulledHumanEscalation;
-        let finalImagesInfo = pulledImagesInfo;
-        let finalVideosInfo = pulledVideosInfo;
-
-        if (
-          !finalWelcomeMessage &&
-          !finalBotIdentity &&
-          !finalCoursesInfo &&
-          !finalKidsCourses &&
-          !finalConversationFlow &&
-          !finalWritingStyle &&
-          !finalFaqAnswers &&
-          !finalWhatNotToDo &&
-          !finalSyllabusLinks &&
-          !finalHumanEscalation &&
-          !finalImagesInfo &&
-          !finalVideosInfo
-        ) {
-          const parts = getOrExtractBypassParts({
-            id: activeId,
-            ownerName: pulledOwnerName,
-            businessName: pulledBusinessName,
-            ownerPhone: pulledOwnerPhone,
-            botId: pulledBotId,
-            whatsappInstance: pulledWhatsappInstance,
-            businessPrompt: pulledBusinessPrompt,
-            key: pulledKey
-          });
-          finalWelcomeMessage = parts.welcomeMessage;
-          finalBotIdentity = parts.botIdentity;
-          finalCoursesInfo = parts.coursesInfo;
-          finalKidsCourses = parts.kidsCourses;
-          finalConversationFlow = parts.conversationFlow;
-          finalWritingStyle = parts.writingStyle;
-          finalFaqAnswers = parts.faqAnswers;
-          finalWhatNotToDo = parts.whatNotToDo;
-          finalSyllabusLinks = parts.syllabusLinks;
-          finalHumanEscalation = parts.humanEscalation;
-          finalImagesInfo = parts.imagesInfo || "";
-          finalVideosInfo = parts.videosInfo || "";
-        }
-
-        const compiled = compilePromptFromParts(
-          finalWelcomeMessage,
-          finalBotIdentity,
-          finalCoursesInfo,
-          finalKidsCourses,
-          finalConversationFlow,
-          finalWritingStyle,
-          finalFaqAnswers,
-          finalWhatNotToDo,
-          finalSyllabusLinks,
-          finalHumanEscalation,
-          finalImagesInfo,
-          finalVideosInfo
-        );
-
-        if (!pulledBusinessName && !pulledBotId) {
-          setSyncStatus("error");
-          setSyncMessage("התקבלו נתונים מעורפלים או ריקים מהשרת. ודא שהסוכן קיים שם ושהמפתחות תקינים.");
-          return;
-        }
-        
-        // Update form states
-        setOwnerName(pulledOwnerName);
-        setBusinessName(pulledBusinessName);
-        setOwnerPhone(pulledOwnerPhone);
-        setBotId(pulledBotId);
-        setWhatsappInstance(pulledWhatsappInstance);
-        setBusinessPrompt(compiled);
-        setKey(pulledKey);
-        setSendPulseBotId(pulledSendPulseBotId);
-        setLeadFollowUpDays(pulledLeadFollowUpDays);
-        setStatus(pulledStatus);
-        setName(pulledName);
-        setAgentType(pulledAgentType);
-        if (pulledAgentEmail) {
-          setAgentEmail(pulledAgentEmail);
-        }
-
-        setWelcomeMessage(finalWelcomeMessage);
-        setBotIdentity(finalBotIdentity);
-        setCoursesInfo(finalCoursesInfo);
-        setKidsCourses(finalKidsCourses);
-        setConversationFlow(finalConversationFlow);
-        setWritingStyle(finalWritingStyle);
-        setFaqAnswers(finalFaqAnswers);
-        setWhatNotToDo(finalWhatNotToDo);
-        setSyllabusLinks(finalSyllabusLinks);
-        setHumanEscalation(finalHumanEscalation);
-        setImagesInfo(finalImagesInfo);
-        setVideosInfo(finalVideosInfo);
-        
-        // Sync active agent listing records
-        const updated = agents.map(agent => {
-          if (agent.id === activeId) {
-            return {
-              ...agent,
-              ownerName: pulledOwnerName,
-              businessName: pulledBusinessName,
-              ownerPhone: pulledOwnerPhone,
-              botId: pulledBotId,
-              whatsappInstance: pulledWhatsappInstance,
-              businessPrompt: compiled,
-              key: pulledKey,
-              sendPulseBotId: pulledSendPulseBotId,
-              leadFollowUpDays: pulledLeadFollowUpDays,
-              agentEmail: pulledAgentEmail || agent.agentEmail || (sessionUser?.email || ""),
-              status: pulledStatus,
-              name: pulledName,
-              agentType: pulledAgentType,
-              welcomeMessage: finalWelcomeMessage,
-              botIdentity: finalBotIdentity,
-              coursesInfo: finalCoursesInfo,
-              kidsCourses: finalKidsCourses,
-              conversationFlow: finalConversationFlow,
-              writingStyle: finalWritingStyle,
-              faqAnswers: finalFaqAnswers,
-              whatNotToDo: finalWhatNotToDo,
-              syllabusLinks: finalSyllabusLinks,
-              humanEscalation: finalHumanEscalation,
-              imagesInfo: finalImagesInfo,
-              videosInfo: finalVideosInfo,
-              lastSyncedAt: `עודכן ונשמר ב-${new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`
-            };
-          }
-          return agent;
-        });
-
-        setAgents(updated);
-        saveAgentsToServer(updated);
-        
-        setSyncStatus("success");
-        setSyncMessage("נתוני הסוכן נמשכו בהצלחה מקראית הנתונים מהשרת והוזנו למסך! 🔄");
-      } else {
-        setSyncStatus("error");
-        setSyncMessage("נכשל בקבלת הנתונים מה-Webhook של n8n");
-      }
-    } catch (err: any) {
-      console.error("Pull config error:", err);
-      setSyncStatus("error");
-      setSyncMessage(`שגיאה במשיכת הנתונים מהשרת: ${err.message || String(err)}`);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  // Pull ALL configurations from n8n GET Webhook for the system administrator
-  const handlePullAllAgentsFromN8n = async (customToken?: string, customWebhookUrl?: string) => {
-    const tokenToUse = customToken || sessionToken;
-    const rawUrl = customWebhookUrl || webhookUrl;
-    const urlToUse = (rawUrl && rawUrl !== DEFAULT_POST_WEBHOOK_URL) ? rawUrl : DEFAULT_GET_WEBHOOK_URL;
-    if (!tokenToUse) return;
-    if (!window.confirm("משיכה מ-n8n תחליף את רשימת הסוכנים ברשימה שב-n8n.\nסוכנים שמחקת כאן אבל עדיין קיימים ב-n8n יחזרו.\n\nלהמשיך?")) return;
-
-    setIsPullingAll(true);
-    setSyncStatus("idle");
-    setSyncMessage("");
-
-    try {
-      console.log("[CLIENT] Pulling ALL configuration presets from n8n GET Webhook (botId=*):", urlToUse);
-      
-      let rawList: any = null;
-
-      // Tier 1: Try backend proxy /api/fetch-config
-      try {
-        const res = await apiFetch(`/api/fetch-config?url=${encodeURIComponent(urlToUse)}&botId=*`, {
-          headers: {
-            "Authorization": `Bearer ${tokenToUse}`
-          }
-        });
-        if (res.ok) {
-          const result = await res.json();
-          if (result.success && result.data) {
-            rawList = result.data;
-          }
-        }
-      } catch (tier1Err) {
-        console.warn("[CLIENT] Tier 1 pull-all proxy failed, falling back to direct GET:", tier1Err);
-      }
-
-      // Tier 2: Direct Webhook GET fallback (same pattern as chats)
-      if (!rawList) {
-        try {
-          const directGetUrl = `${urlToUse}${urlToUse.includes("?") ? "&" : "?"}botId=*`;
-          console.log(`[CLIENT] [Tier 2 Fallback] Pulling all agents directly from Webhook: "${directGetUrl}"`);
-          const directRes = await fetch(directGetUrl, { method: "GET" });
-          if (directRes.ok) {
-            rawList = await directRes.json();
-          }
-        } catch (tier2Err) {
-          console.warn("[CLIENT] Tier 2 direct pull-all failed:", tier2Err);
-        }
-      }
-
-      if (rawList) {
-        if (!Array.isArray(rawList)) {
-          rawList = [rawList];
-        }
-        
-        if (rawList.length === 0) {
-          console.warn("[CLIENT] Empty agent list returned from server");
-          setSyncStatus("error");
-          setSyncMessage("לא נמצאו פרויקטים תקינים בשרת.");
-          return;
-        }
-
-        const getVal = (item: any, keys: string[]): string => {
-          for (const k of keys) {
-            if (item[k] !== undefined && item[k] !== null) {
-              return String(item[k]).trim();
-            }
-          }
-          return "";
-        };
-
-        const parsedAgents: AgentConfig[] = rawList.map((item: any, idx: number) => {
-          const pulledOwnerName = getVal(item, ["ownerName", "שם בעל העסק", "Owner Name"]);
-          const pulledBusinessName = getVal(item, ["businessName", "שם העסק", "Business Name"]) || `פרויקט מה-Webhook ${idx + 1}`;
-          const pulledOwnerPhone = getVal(item, ["ownerPhone", "טלפון בעל העסק", "Owne Phone", "Owner Phone"]);
-          const pulledBotId = getVal(item, ["botId", "Bot ID"]);
-          const pulledAgentTypeRaw = getVal(item, ["agentType", "סוג", "סוג הבוט", "Type"]);
-          const pulledAgentType: "sales" | "support" = (pulledAgentTypeRaw.includes("תמיכה") || pulledAgentTypeRaw.toLowerCase().includes("support")) ? "support" : "sales";
-          const pulledNameRaw = getVal(item, ["name", "שם", "שם הבוט", "Name"]);
-          const pulledName = pulledNameRaw || (pulledBusinessName ? `${pulledBusinessName} _ ${pulledAgentType === "support" ? "תמיכה טכנית" : "מכירות"}` : "");
-          const pulledWhatsappInstance = getVal(item, [
-            "whatsappInstance", 
-            "שם ואטסאפ instance", 
-            "שם ואטסאפ instance ", 
-            "שם וואטסאפ instance", 
-            "שם וואטסאפ instance ",
-            "WhatsApp Instance Name"
-          ]);
-          const pulledBusinessPrompt = getVal(item, [
-            "businessPrompt",
-            "Business Prompt",
-            "Prompt",
-            "prompt",
-            "systemPrompt",
-            "System Prompt",
-            "פרומפט עיסקי",
-            "פרומפט עסקי",
-            "פרומפט",
-            "שכל",
-            "שכל הבוט",
-            "הנחיות",
-            "הנחיות לבוט"
-          ]);
-          const pulledKey = getVal(item, ["key", "Key", "מפתח"]);
-          const pulledSendPulseBotId = getVal(item, ["sendPulseBotId", "SendPulse Bot ID"]);
-          const pulledLeadFollowUpDays = getVal(item, ["leadFollowUpDays", "זמן למעקב אחרי ליד בימים", "Days to Floow up", "Days to Follow up"]) || "3";
-          const pulledAgentEmail = getVal(item, ["agentEmail", "mail", "email", "אימייל משויך לסוכן", "אימייל משויך", "אימייל"]) || "haim.bar@gmail.com";
-          const pulledStatusRaw = getVal(item, ["status", "Status", "מצב", "סטטוס", "מצב בוט"]);
-          const pulledStatus = (pulledStatusRaw.toLowerCase().includes("not") || pulledStatusRaw.includes("לא פעיל")) ? "Not Active" : "Active";
-
-          const pulledWelcomeMessage = getVal(item, ["FirstMessage", "firstMessage", "First Message", "first_message", "welcomeMessage", "הודעת פתיחה", "Welcome Message"]);
-          const pulledBotIdentity = getVal(item, ["botIdentity", "זהות הבוט", "Bot Identity"]);
-          const pulledCoursesInfo = getVal(item, ["coursesInfo", "מה אני מוכר — קורסים", "מה אני מוכר - קורסים", "מה אני מוכר", "Sale Products ", "Sale Products"]);
-          const pulledKidsCourses = getVal(item, ["kidsCourses", "קהל יעד", "קורסי ילדים", "קורסים לילדים", "Audience ", "Audience", "Services ", "Services"]);
-          const pulledConversationFlow = getVal(item, ["conversationFlow", "זרימת שיחה", "תסריט שיחה", "Conversation Flow"]);
-          const pulledWritingStyle = getVal(item, ["writingStyle", "טון ואופן כתיבה", "סגנון כתיבה", "Tone"]);
-          const pulledFaqAnswers = getVal(item, ["faqAnswers", "תשובות לשאלות נפוצות", "שאלות נפוצות", "FAQ"]);
-          const pulledWhatNotToDo = getVal(item, ["whatNotToDo", "מה לא לעשות", "איסורים", "Not allowed ", "Not allowed"]);
-          const pulledSyllabusLinks = getVal(item, ["syllabusLinks", "לינקים לסילבוסים", "קישורים לסילבוסים", "Broshures Links", "Brochures Links"]);
-          const pulledHumanEscalation = getVal(item, ["humanEscalation", "אסקלציה לאנוש", "העברה לאנוש", "Escelation To Human ", "Escalation To Human"]);
-          const pulledImagesInfo = getVal(item, ["imagesInfo", "תמונות וגלריה", "image", "images", "gallery", "תמונות", "גלריה", "Pics"]);
-          const pulledVideosInfo = getVal(item, ["videosInfo", "סרטוני וידאו", "video", "videos", "סרטונים", "וידאו", "Video"]);
-
-          let finalWelcomeMessage = pulledWelcomeMessage;
-          let finalBotIdentity = pulledBotIdentity;
-          let finalCoursesInfo = pulledCoursesInfo;
-          let finalKidsCourses = pulledKidsCourses;
-          let finalConversationFlow = pulledConversationFlow;
-          let finalWritingStyle = pulledWritingStyle;
-          let finalFaqAnswers = pulledFaqAnswers;
-          let finalWhatNotToDo = pulledWhatNotToDo;
-          let finalSyllabusLinks = pulledSyllabusLinks;
-          let finalHumanEscalation = pulledHumanEscalation;
-          let finalImagesInfo = pulledImagesInfo;
-          let finalVideosInfo = pulledVideosInfo;
-
-          const agentId = pulledBotId ? `agent_${pulledBotId}` : `agent_cloud_${Date.now()}_${idx}`;
-
-          if (
-            !finalWelcomeMessage &&
-            !finalBotIdentity &&
-            !finalCoursesInfo &&
-            !finalKidsCourses &&
-            !finalConversationFlow &&
-            !finalWritingStyle &&
-            !finalFaqAnswers &&
-            !finalWhatNotToDo &&
-            !finalSyllabusLinks &&
-            !finalHumanEscalation &&
-            !finalImagesInfo &&
-            !finalVideosInfo
-          ) {
-            const parts = getOrExtractBypassParts({
-              id: agentId,
-              ownerName: pulledOwnerName,
-              businessName: pulledBusinessName,
-              ownerPhone: pulledOwnerPhone,
-              botId: pulledBotId,
-              whatsappInstance: pulledWhatsappInstance,
-              businessPrompt: pulledBusinessPrompt,
-              key: pulledKey
-            });
-            finalWelcomeMessage = parts.welcomeMessage;
-            finalBotIdentity = parts.botIdentity;
-            finalCoursesInfo = parts.coursesInfo;
-            finalKidsCourses = parts.kidsCourses;
-            finalConversationFlow = parts.conversationFlow;
-            finalWritingStyle = parts.writingStyle;
-            finalFaqAnswers = parts.faqAnswers;
-            finalWhatNotToDo = parts.whatNotToDo;
-            finalSyllabusLinks = parts.syllabusLinks;
-            finalHumanEscalation = parts.humanEscalation;
-            finalImagesInfo = parts.imagesInfo || "";
-            finalVideosInfo = parts.videosInfo || "";
-          }
-
-          const compiled = compilePromptFromParts(
-            finalWelcomeMessage,
-            finalBotIdentity,
-            finalCoursesInfo,
-            finalKidsCourses,
-            finalConversationFlow,
-            finalWritingStyle,
-            finalFaqAnswers,
-            finalWhatNotToDo,
-            finalSyllabusLinks,
-            finalHumanEscalation,
-            finalImagesInfo,
-            finalVideosInfo
-          );
-
-          return {
-            id: agentId,
-            ownerName: pulledOwnerName,
-            businessName: pulledBusinessName,
-            ownerPhone: pulledOwnerPhone,
-            botId: pulledBotId,
-            whatsappInstance: pulledWhatsappInstance,
-            businessPrompt: compiled,
-            key: pulledKey,
-            sendPulseBotId: pulledSendPulseBotId,
-            leadFollowUpDays: pulledLeadFollowUpDays,
-            agentEmail: pulledAgentEmail,
-            status: pulledStatus,
-            name: pulledName,
-            agentType: pulledAgentType,
-            welcomeMessage: finalWelcomeMessage,
-            botIdentity: finalBotIdentity,
-            coursesInfo: finalCoursesInfo,
-            kidsCourses: finalKidsCourses,
-            conversationFlow: finalConversationFlow,
-            writingStyle: finalWritingStyle,
-            faqAnswers: finalFaqAnswers,
-            whatNotToDo: finalWhatNotToDo,
-            syllabusLinks: finalSyllabusLinks,
-            humanEscalation: finalHumanEscalation,
-            imagesInfo: finalImagesInfo,
-            videosInfo: finalVideosInfo,
-            lastSyncedAt: `עודכן ונשמר ב-${new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`
-          };
-        });
-
-        if (parsedAgents.length > 0) {
-          // Keep what only BotApp stores (WhatsApp connection, tenant, etc.) for agents that already exist.
-          for (let i = 0; i < parsedAgents.length; i++) {
-            const existing = agents.find(a => a.id === parsedAgents[i].id || (!!a.botId && a.botId === parsedAgents[i].botId));
-            if (existing) parsedAgents[i] = { ...existing, ...parsedAgents[i], id: existing.id };
-          }
-          setAgents(parsedAgents);
-          const currentId = activeId;
-          const activeOnly = parsedAgents.filter((a: any) => a.status === "Active");
-          const matchingAgent = parsedAgents.find((a: any) => a.id === currentId);
-          const targetAgent = (matchingAgent && matchingAgent.status === "Active")
-            ? matchingAgent
-            : (activeOnly[0] || parsedAgents[0]);
-          setActiveId(targetAgent.id);
-          loadAgentToForm(targetAgent);
-          saveAgentsToServer(parsedAgents, tokenToUse);
-          
-          setSyncStatus("success");
-          setSyncMessage(`יובאו וסונכרנו בהצלחה ${parsedAgents.length} פרויקטים/סוכנים! 🚀`);
-        }
-      }
-    } catch (e: any) {
-      console.error("[CLIENT] Failed to pull all agents:", e);
-      setSyncStatus("error");
-      setSyncMessage(`שגיאה במשיכת כל הפרויקטים מהשרת: ${e.message || String(e)}`);
-    } finally {
-      setIsPullingAll(false);
-    }
   };
 
   // Security Panel - Save server configuration changes
@@ -6400,28 +5845,6 @@ ${videos || "(לא הוגדר)"}
                 </div>
               )}
               
-              <button
-                type="button"
-                onClick={() => handlePullAllAgentsFromN8n()}
-                disabled={isPullingAll}
-                className="w-full py-2 text-[10px] bg-slate-900 border border-slate-850 hover:bg-slate-850 disabled:bg-slate-950 disabled:text-slate-600 text-sky-450 font-black rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm hover:shadow-[0_0_12px_rgba(56,189,248,0.15)]"
-                title="טען וסנכרן את כל רשימת הפרויקטים מהשרת"
-              >
-                {isPullingAll ? (
-                  <>
-                    <svg className="animate-spin h-3.5 w-3.5 text-sky-400" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    טוען פרויקטים...
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    סנכרן ומשוך את כל הפרויקטים 🔄
-                  </>
-                )}
-              </button>
             </div>
 
           </div>
@@ -7791,23 +7214,11 @@ ${videos || "(לא הוגדר)"}
               
               <div className="text-right">
                 <span className="text-xs text-slate-400 font-bold block">תקשורת ועדכון מול השרת:</span>
-                <span className="text-[11px] text-slate-500 font-medium font-sans">באפשרותך לדחוף את השדות העדכניים לשרת או למשוך את הנתונים השמורים ישירות.</span>
+                <span className="text-[11px] text-slate-500 font-medium font-sans">שומר את השדות העדכניים של הבוט בשרת.</span>
               </div>
 
               <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto self-stretch sm:self-auto">
                 
-                {/* Pull Configuration Button (GET content) */}
-                <button
-                  type="button"
-                  onClick={handlePullConfigFromN8n}
-                  disabled={isSyncing}
-                  className="w-full sm:w-auto p-3 px-6 bg-slate-900 hover:bg-[#1E2433] disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-xs font-black rounded-xl border border-slate-800 text-sky-400 flex items-center justify-center gap-1.5 transition duration-200 cursor-pointer"
-                  title="משוך את תוכן השדות הנוכחיים מהשרת"
-                >
-                  <Download className="w-4 h-4" />
-                  משוך נתונים מהשרת 🔄
-                </button>
-
                 {/* Push Configuration Button (POST webhook content) */}
                 <button
                   type="button"
@@ -7826,7 +7237,7 @@ ${videos || "(לא הוגדר)"}
                   ) : (
                     <>
                       <Send className="w-3.5 h-3.5 text-white" />
-                      עדכן וסנכרן ל-Webhook 🚀
+                      שמור ועדכן את הבוט 🚀
                     </>
                   )}
                 </button>
@@ -9597,7 +9008,7 @@ ${videos || "(לא הוגדר)"}
   src="https://app.smartesek.com/bot-widget.js" 
   data-bot-id="${bId}"
   data-title="${bTitle}"${welcomeMsg ? `\n  data-welcome-message="${welcomeMsg}"` : ''}${waNum ? `\n  data-whatsapp="${waNum}"` : ''}
-  data-webhook-url="https://n8n.srv1239769.hstgr.cloud/webhook/65325d34-0c9e-4cc3-8b7c-c03c47105b3a"
+  data-webhook-url="https://app.smartesek.com/api/public/chat"
   async>
 </script>`;
 

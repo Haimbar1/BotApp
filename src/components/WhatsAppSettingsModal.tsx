@@ -49,7 +49,7 @@ interface WhatsAppSettingsModalProps {
 // The Meta app and Embedded Signup configuration come from the server (META_APP_ID / META_CONFIG_ID
 // in Vercel), so one-click signup issues tokens from the same app the webhook setup works with.
 // Default n8n webhook for incoming WhatsApp messages (editable per bot)
-const DEFAULT_WEBHOOK_URL = "https://n8n.srv1239769.hstgr.cloud/webhook/whatsappopt";
+const DEFAULT_WEBHOOK_URL = "https://app.smartesek.com/api/webhooks/whatsapp";
 // Must match the word the n8n webhook checks against hub.verify_token
 const DEFAULT_VERIFY_TOKEN = "smartesek_wa_verify";
 
@@ -125,7 +125,9 @@ export default function WhatsAppSettingsModal({
         setPhoneNumberId(data.config.phoneNumberId || "");
         setSystemUserAccessToken(data.config.systemUserAccessToken || "");
         setWabaId(data.config.wabaId || "");
-        setWebhookUrl(data.config.webhookCallbackUrl || DEFAULT_WEBHOOK_URL);
+        // n8n's old address (it's being switched off) isn't offered again
+        const savedUrl = String(data.config.webhookCallbackUrl || "");
+        setWebhookUrl(savedUrl && !savedUrl.includes("/webhook/whatsappopt") ? savedUrl : DEFAULT_WEBHOOK_URL);
         setWebhookVerifyToken(data.config.webhookVerifyToken || DEFAULT_VERIFY_TOKEN);
         setWebhookSubscribedAt(data.config.webhookSubscribedAt || "");
         setSavedCredentials(!!(data.config.wabaId && data.config.systemUserAccessToken));
@@ -686,7 +688,7 @@ export default function WhatsAppSettingsModal({
               )}
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              לאן Meta תשלח את ההודעות שמגיעות למספר הזה (למשל Webhook ב-n8n). ה-Webhook חייב להחזיר את hub.challenge כשה-Verify Token תואם.
+              לאן Meta תשלח את ההודעות שמגיעות למספר הזה (ברירת המחדל: BotApp עצמו). ה-Webhook חייב להחזיר את hub.challenge כשה-Verify Token תואם.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">

@@ -2759,9 +2759,12 @@ export async function createApp() {
   // which ran only: SELECT * FROM chat_history WHERE session_id LIKE '%<botId>%' ORDER BY id.
   // Connection: DATABASE_URL (same name as in all the other apps). If chat_history isn't in that
   // database (BotApp's is "botapp"), the other databases on the same server are searched for it
-  // with the same login, once. null = couldn't read it (the webhook is then tried as before).
+  // with the same login, once. A connection that failed is tried again; if that fails too, the last rows
+  // this instance read are used. n8n's webhook isn't asked any more (Haim, 2026-12-27: n8n is being
+  // switched off — the table stays in Postgres). null = never could read it.
   let chatHistoryPool: pg.Pool | null = null;
   let chatHistoryUnavailableUntil = 0;
+  const lastChatHistory = new Map<string, any[]>();
   const hasChatHistory = async (pool: pg.Pool) =>
     (await pool.query("SELECT to_regclass('chat_history') IS NOT NULL AS ok")).rows[0]?.ok === true;
   async function openChatHistoryPool(url: string): Promise<pg.Pool> {
@@ -2771,7 +2774,12 @@ export async function createApp() {
       return pool;
     };
     const first = open(url);
-    if (await hasChatHistory(first)) return first;
+    try {
+      if (await hasChatHistory(first)) return first;
+    } catch (e) {
+      first.end().catch(() => {});
+      throw e;
+    }
     const { rows } = await first.query(
       "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> current_database() ORDER BY datname"
     );
@@ -2793,103 +2801,37 @@ export async function createApp() {
   }
   async function readChatHistoryRows(botId: string): Promise<any[] | null> {
     const url = process.env.DATABASE_URL;
-    if (!url || !botId || Date.now() < chatHistoryUnavailableUntil) return null;
-    try {
-      if (!chatHistoryPool) chatHistoryPool = await openChatHistoryPool(url);
-      const pattern = "%" + botId.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
-      const { rows } = await chatHistoryPool.query(
-        "SELECT * FROM chat_history WHERE session_id LIKE $1 ORDER BY id ASC",
-        [pattern]
-      );
-      console.log(`[CHAT_HISTORY] ${rows.length} rows from Postgres for botId "${botId}"`);
-      return rows;
-    } catch (e: any) {
-      console.warn("[CHAT_HISTORY] direct read failed, using the n8n webhook:", e?.message || e);
-      const pool = chatHistoryPool;
-      chatHistoryPool = null;
-      pool?.end().catch(() => {});
-      chatHistoryUnavailableUntil = Date.now() + 5 * 60 * 1000;
-      return null;
+    if (!url || !botId) return null;
+    const pattern = "%" + botId.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+    for (let attempt = 1; attempt <= 2 && Date.now() >= chatHistoryUnavailableUntil; attempt++) {
+      try {
+        // An opened pool is kept after a failure (it reconnects by itself): finding the table again
+        // means a connection to every database on the server
+        if (!chatHistoryPool) chatHistoryPool = await openChatHistoryPool(url);
+        const { rows } = await chatHistoryPool.query(
+          "SELECT * FROM chat_history WHERE session_id LIKE $1 ORDER BY id ASC",
+          [pattern]
+        );
+        console.log(`[CHAT_HISTORY] ${rows.length} rows from Postgres for botId "${botId}"`);
+        lastChatHistory.set(botId, rows);
+        return rows;
+      } catch (e: any) {
+        console.warn(`[CHAT_HISTORY] read failed (attempt ${attempt}):`, e?.message || e);
+        if (attempt === 2) chatHistoryUnavailableUntil = Date.now() + 20_000;
+      }
     }
+    return lastChatHistory.get(botId) || null;
   }
 
   // The bot's conversations as n8n keeps them (its chat memory), normalized to the chat format
-  // (used by /api/chats and by the CRM's campaign conversations, /api/crm/bot-chats). ok = n8n answered.
+  // (used by /api/chats and by the CRM's campaign conversations, /api/crm/bot-chats). ok = the table was read.
   async function fetchLiveChats(botId: string): Promise<{ ok: boolean; chats: any[] }> {
     let liveChats: any[] = [];
     let fetchSuccess = false;
-    const primaryWebhook = "https://n8n.srv1239769.hstgr.cloud/webhook/932a697d-8cc7-4141-9a00-973c72020584";
-    const testWebhook = "https://n8n.srv1239769.hstgr.cloud/webhook-test/932a697d-8cc7-4141-9a00-973c72020584";
-    
-    // Prioritize GET because the n8n chats webhook is registered as a GET webhook
-    const urlsToTry = [
-      { url: primaryWebhook, method: "GET" },
-      { url: primaryWebhook, method: "POST" },
-      { url: testWebhook, method: "GET" },
-      { url: testWebhook, method: "POST" }
-    ];
+    // n8n's chat memory straight from its Postgres (the same query its chats webhook ran)
+    const rawData: any = await readChatHistoryRows(botId);
 
-    let rawData: any = null;
-    let responseOk = false;
-    let finalMethod = "";
-    let finalUrl = "";
-
-    // First: n8n's chat memory straight from its Postgres (the same query the webhook runs).
-    const fromDb = await readChatHistoryRows(botId);
-    if (fromDb) {
-      rawData = fromDb;
-      responseOk = true;
-      finalMethod = "DB";
-    }
-
-    for (const item of (responseOk ? [] : urlsToTry)) {
-      try {
-        console.log(`[SERVER] Trying to fetch chats from N8N: ${item.method} -> ${item.url} for botId: "${botId}"`);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4000); // 4 seconds timeout per attempt
-
-        let fetchPromise;
-        if (item.method === "POST") {
-          console.log(`[SERVER] Sending POST to N8N: ${item.url} with body { botId: "${botId}", botID: "${botId}" }`);
-          fetchPromise = fetch(item.url, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ botId, botID: botId }),
-            signal: controller.signal
-          });
-        } else {
-          const getUrl = `${item.url}?botId=${encodeURIComponent(botId)}&botID=${encodeURIComponent(botId)}`;
-          console.log(`[SERVER] Sending GET to N8N: ${getUrl}`);
-          fetchPromise = fetch(getUrl, {
-            method: "GET",
-            headers: {
-              "Accept": "application/json"
-            },
-            signal: controller.signal
-          });
-        }
-
-        const response = await fetchPromise;
-        clearTimeout(timeoutId);
-
-        if (response.ok) {
-          rawData = await response.json();
-          responseOk = true;
-          finalMethod = item.method;
-          finalUrl = item.url;
-          console.log(`[SERVER] Success! N8N webhook call succeeded using ${item.method} on ${item.url}`);
-          break; // exit loop on first success!
-        } else {
-          console.warn(`[SERVER] N8N returned status ${response.status} for ${item.method} on ${item.url}`);
-        }
-      } catch (err: any) {
-        console.warn(`[SERVER] Fetch failed for ${item.method} on ${item.url}:`, err?.message || err);
-      }
-    }
-
-    if (responseOk && rawData) {
+    if (rawData) {
       try {
         // Extract the list of records. N8N might return a flat array, or wrap it in { data: [...] }, etc.
         let records = [];
@@ -2977,12 +2919,12 @@ export async function createApp() {
         }).filter(Boolean);
 
         fetchSuccess = true;
-        console.log(`[SERVER] Successfully parsed ${liveChats.length} live chat messages from N8N`);
+        console.log(`[SERVER] Successfully parsed ${liveChats.length} live chat messages`);
       } catch (parseErr: any) {
         console.error("[SERVER] Error parsing N8N payload response:", parseErr);
       }
     } else {
-      console.warn(`[SERVER] All N8N Webhook endpoints failed or returned no data`);
+      console.warn(`[SERVER] chat_history could not be read for botId "${botId}"`);
     }
     return { ok: fetchSuccess, chats: liveChats };
   }
@@ -3104,7 +3046,7 @@ export async function createApp() {
       let liveChats: any[] = [];
       let fetchSuccess = false;
 
-      // The live database records via the n8n webhook (see fetchLiveChats)
+      // The records of n8n's chat_history table (see fetchLiveChats)
       if (botId) {
         ({ ok: fetchSuccess, chats: liveChats } = await fetchLiveChats(String(botId)));
       }
@@ -3314,6 +3256,10 @@ export async function createApp() {
   // ---- n8n agent sync ----
   const N8N_SYNC_URL = "https://n8n.srv1239769.hstgr.cloud/webhook/be853a5a-7092-4d75-88e8-d846e604e661";
 
+  // Everything still answered by n8n is logged with this one tag, so it's visible when n8n can be
+  // switched off: no "[N8N]" lines for a few days = nothing needs it.
+  const noteN8n = (what: string, why: string) => console.log(`[N8N] ${what} → n8n: ${why}`);
+
   // POSTs an agent's sync payload to n8n (payload.webhookUrl or the default), with ?botId= and a
   // fallback between the /webhook/ and /webhook-test/ URLs on 404.
   async function postSyncToN8n(payload: any): Promise<Response> {
@@ -3337,6 +3283,7 @@ export async function createApp() {
           "Accept": "application/json, text/plain, */*",
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
       });
 
     let response = await send(webhookUrl);
@@ -3676,6 +3623,8 @@ export async function createApp() {
     res.json({ native: !!agent, ...(agent ? { agentId: agent.id } : {}) });
   });
 
+  const N8N_WEB_CHAT_URL = process.env.N8N_WEB_CHAT_URL || "https://n8n.srv1239769.hstgr.cloud/webhook/65325d34-0c9e-4cc3-8b7c-c03c47105b3a";
+
   // POST /api/public/chat { botId, sessionId, message, buttonId?, userName?, userPhone? } — the website
   // widget's messages, when the bot is set to answer here. → { reply, options, images, phone?, name? }
   app.post("/api/public/chat", async (req: any, res: any) => {
@@ -3687,7 +3636,18 @@ export async function createApp() {
     const chatBotId = String(body.botId || body.bot_id || "").trim();
     if (botStopped(chatBotId)) return res.status(409).json({ error: "this bot is not active", stopped: true });
     const agent = await nativeAgentFor(chatBotId);
-    if (!agent) return res.status(409).json({ error: "this bot is answered by n8n" });
+    if (!agent) {
+      // The website switch is off (or an unknown bot): n8n answers, through here — no page calls it itself
+      noteN8n(`website chat of bot ${chatBotId || "?"}`, "the website switch is off");
+      try {
+        const r = await postJson(N8N_WEB_CHAT_URL, body, {}, 30000);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return res.json(await r.json());
+      } catch (e: any) {
+        console.error("[N8N] the website chat got no answer:", e?.message || e);
+        return res.status(502).json({ error: "this bot is not answering" });
+      }
+    }
     const receivedAt = new Date().toISOString();
     try {
       const out = await turnFor(agent, "web", body);
@@ -4196,6 +4156,7 @@ export async function createApp() {
         return res.status(200).send("ok");
       }
       try {
+        if (messages.length) noteN8n(`${messages.length} WhatsApp message(s) to ${phoneNumberId || "?"}`, "not answered here (see the [WA] line)");
         const r = await postJson(N8N_WHATSAPP_URL, raw, {}, 25000);
         await Promise.all([arrival, copied]);
         return res.status(200).send(await r.text().catch(() => "ok"));
@@ -4403,6 +4364,7 @@ export async function createApp() {
       postJson(N8N_FACEBOOK_URL, body, {}, 25000).catch((e) => console.error("[FB] forwarding to n8n failed:", e?.message));
     if (payload?.object !== "page") {
       // Instagram (or anything else) stays with n8n
+      noteN8n(`${payload?.object || "unknown"} event`, "not a Facebook Page event");
       await toN8n(raw);
       return res.status(200).send("ok");
     }
@@ -4423,9 +4385,13 @@ export async function createApp() {
         console.log(`[FB] Page ${entry?.id} not answered — every bot of business ${tenant} is "Not Active"`);
         continue;
       }
-      if (!found) theirs.push(entry);
-      else if (!found.messengerToken && entry?.messaging?.length) {
+      const what = [entry?.messaging?.length ? "Messenger" : "", ...(entry?.changes || []).map((c: any) => `${c?.field || "?"}${c?.value?.item ? `/${c.value.item}` : ""}`)].filter(Boolean).join(", ");
+      if (!found) {
+        noteN8n(`Page ${entry?.id} (${what})`, tenant ? `the Facebook switch is off or no token (business ${tenant})` : "no business has this FB_PAGE_ID");
+        theirs.push(entry);
+      } else if (!found.messengerToken && entry?.messaging?.length) {
         // no Messenger token yet: the comments here, the Messenger messages to n8n
+        noteN8n(`Page ${entry.id} (Messenger)`, "no FB_MESSENGER_TOKEN");
         theirs.push({ id: entry.id, time: entry.time, messaging: entry.messaging });
         if (entry.changes?.length) ours.push({ entry: { id: entry.id, time: entry.time, changes: entry.changes }, ...found });
       } else ours.push({ entry, ...found });
@@ -4983,26 +4949,16 @@ export async function createApp() {
       const tenant = agentTenant(ownAgent);
       const payload = tenant ? await withSiteFrames(rawPayload, tenant) : rawPayload;
 
-      const response = await postSyncToN8n(payload);
-
-      const responseText = await response.text();
-      let responseData;
-      try {
-        responseData = JSON.parse(responseText);
-      } catch {
-        responseData = responseText;
+      // n8n's copy is a courtesy while it still answers something (Haim, 2026-12-27: it's being switched
+      // off): the save here counts, a dead webhook doesn't fail it
+      const n8nError = await postSyncToN8n(payload)
+        .then(async (r) => (r.ok ? "" : `HTTP ${r.status} ${(await r.text().catch(() => "")).slice(0, 200)}`))
+        .catch((e: any) => String(e?.message || e));
+      if (n8nError) console.warn("[SERVER] n8n didn't take the agent's copy:", n8nError);
+      if (n8nError && !ownAgent) {
+        return res.status(404).json({ success: false, error: "הבוט לא נמצא ב-BotApp — שמרו אותו ונסו שוב" });
       }
 
-      if (!response.ok) {
-        console.error("[SERVER] Webhook returned error:", response.status, responseText);
-        return res.status(response.status).json({
-          success: false,
-          error: `ה-Webhook של n8n החזיר קוד שגיאה ויצר שגיאה: ${response.status}`,
-          details: responseText,
-        });
-      }
-
-      console.log("[SERVER] Webhook sync successful!", responseText);
       const syncedAt = new Date().toISOString();
       const framesSync = tenant ? { at: syncedAt, ...(await siteFramesCount(tenant)) } : undefined;
       // The frames that were sent are also kept in the agent's media section, so the screen shows them
@@ -5026,7 +4982,7 @@ export async function createApp() {
       }
       return res.json({
         success: true,
-        data: responseData,
+        n8n: !n8nError,
         ...(ownAgent && framesSync ? { framesStatus: framesSync } : {}),
         ...(imagesInfo !== undefined ? { imagesInfo } : {}),
       });
@@ -5129,7 +5085,8 @@ export async function createApp() {
         }
       })
     );
-    const sent = results.filter((r) => r.ok).map((r) => r.id);
+    // The bot here reads the portal's frames itself (brainTextFor), so a copy n8n didn't take is no failure
+    const sent = results.map((r) => r.id);
     if (sent.length) {
       const framesSync = { at: new Date().toISOString(), ...(await siteFramesCount(tenant)) };
       const allAgents = readAgents();
@@ -5138,106 +5095,6 @@ export async function createApp() {
     console.log(`[SERVER] Re-synced ${results.length} agent(s) of business ${tenant} after a frames change:`, results);
     res.json({ ok: true, agents: results });
   });
-
-  // Fetch fields content FROM n8n (GET/POST URL Webhook payload with POST fallback)
-  const handleFetchConfig = async (req: any, res: any) => {
-    try {
-      const defaultGetUrl = "https://n8n.srv1239769.hstgr.cloud/webhook/eacddf0e-4128-4097-8d47-62c142d05283";
-      const postWebhookUrl = "https://n8n.srv1239769.hstgr.cloud/webhook/be853a5a-7092-4d75-88e8-d846e604e661";
-      const webhookUrlFromQuery = (req.query.url || req.body?.url) as string;
-      let webhookUrl = webhookUrlFromQuery || defaultGetUrl;
-
-      // If the URL passed for fetching is the POST update URL, swap it to the GET fetch URL
-      if (webhookUrl === postWebhookUrl) {
-        webhookUrl = defaultGetUrl;
-      }
-
-      // Append botId as query parameter if supplied, so the backend can fetch filtered configuration
-      const botId = (req.query.botId || req.body?.botId) as string;
-      let targetUrl = webhookUrl;
-      if (botId) {
-        const hasQuery = targetUrl.includes("?");
-        targetUrl += `${hasQuery ? "&" : "?"}botId=${encodeURIComponent(botId)}`;
-      }
-
-      console.log("[SERVER] Fetching live config from webhook (GET):", targetUrl);
-
-      let response = await fetch(targetUrl, {
-        method: "GET",
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-          "Accept": "application/json, text/plain, */*",
-          "Accept-Language": "en-US,en;q=0.9,he;q=0.8",
-        }
-      });
-
-      let responseText = await response.text();
-
-      // Fallback to POST if n8n webhook returns 404/405 or indicates it expects a POST request
-      if (!response.ok && (responseText.includes("POST request") || response.status === 404 || response.status === 405)) {
-        console.warn(`[SERVER] Webhook GET returned ${response.status}. Retrying with POST request fallback to: ${targetUrl}`);
-        const postResponse = await fetch(targetUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept": "application/json, text/plain, */*"
-          },
-          body: JSON.stringify({
-            action: "fetch",
-            botId: botId || "*"
-          })
-        });
-
-        const postText = await postResponse.text();
-        if (postResponse.ok) {
-          console.log("[SERVER] Webhook POST fallback succeeded!");
-          response = postResponse;
-          responseText = postText;
-        } else {
-          console.error("[SERVER] Webhook POST fallback also failed:", postResponse.status, postText);
-          if (postResponse.status !== 404) {
-            response = postResponse;
-            responseText = postText;
-          }
-        }
-      }
-
-      if (!response.ok) {
-        console.error("[SERVER] Webhook request failed:", response.status, responseText);
-        return res.status(response.status).json({
-          success: false,
-          error: `ה-Webhook של n8n החזיר שגיאה קוד ${response.status} בקריאת הנתונים`,
-          details: responseText.substring(0, 500)
-        });
-      }
-
-      console.log("[SERVER] Webhook parsed successful output range:", responseText.substring(0, 400));
-      
-      let parsedData;
-      try {
-        parsedData = JSON.parse(responseText);
-      } catch {
-        parsedData = responseText;
-      }
-
-      return res.json({
-        success: true,
-        data: parsedData,
-      });
-
-    } catch (err: any) {
-      console.error("[SERVER] Failed to request GET/POST webhook config:", err);
-      return res.status(500).json({
-        success: false,
-        error: "שגיאת תקשורת בקבלת נתונים מ-n8n (Hook)",
-        details: err?.message || String(err),
-      });
-    }
-  };
-
-  app.get("/api/fetch-config", requireAuth, handleFetchConfig);
-  app.post("/api/fetch-config", requireAuth, handleFetchConfig);
 
   // --- HTML SCRAPER / SANITIZATION HELPER ---
   function extractDocumentLinks(html: string, baseUrl: string): string[] {
@@ -5373,56 +5230,28 @@ export async function createApp() {
 
       let agent = allAgents.find((a: any) => (a.botId && String(a.botId) === botId) || (a.id && String(a.id) === botId));
 
-      // Attempt to pull live data from n8n GET webhook if fields are missing or agent not found locally
-      let n8nBotData: any = null;
-      if (botId) {
-        try {
-          const defaultGetUrl = "https://n8n.srv1239769.hstgr.cloud/webhook/eacddf0e-4128-4097-8d47-62c142d05283";
-          const fetchUrl = `${defaultGetUrl}${defaultGetUrl.includes("?") ? "&" : "?"}botId=${encodeURIComponent(botId)}`;
-          console.log("[SERVER] Fetching bot config from n8n webhook for botId:", botId);
-          
-          const n8nRes = await fetch(fetchUrl, {
-            headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-              "Accept": "application/json, text/plain, */*"
-            }
-          });
+      // A bot id nobody has: the widget keeps what its own script tag says
+      if (botId && !agent) return res.status(404).json({ error: "unknown bot" });
 
-          if (n8nRes.ok) {
-            let rawData = await n8nRes.json();
-            if (Array.isArray(rawData)) {
-              // Find matching bot in array
-              const matched = rawData.find((item: any) => {
-                const itemBotId = String(item.botId || item["Bot ID"] || item.id || "").trim();
-                return itemBotId === botId;
-              });
-              n8nBotData = matched || rawData[0];
-            } else if (rawData && typeof rawData === "object") {
-              n8nBotData = rawData;
-            }
-          }
-        } catch (n8nErr) {
-          console.warn("[SERVER] n8n fetch fallback for bot-config failed:", n8nErr);
-        }
-      }
+      // What the agent itself lacks is taken from its last sync's copy
+      const synced: any = agent?.n8nSync?.payload || null;
 
-      // Helper to extract values from n8n data
       const getVal = (keys: string[]): string => {
-        if (!n8nBotData) return "";
+        if (!synced) return "";
         for (const k of keys) {
-          if (n8nBotData[k] !== undefined && n8nBotData[k] !== null) {
-            return String(n8nBotData[k]).trim();
+          if (synced[k] !== undefined && synced[k] !== null) {
+            return String(synced[k]).trim();
           }
         }
         return "";
       };
 
-      const title = getVal(["businessName", "שם העסק", "name", "שם", "title", "Bot Identity"]) || agent?.businessName || agent?.name || agent?.title || "בוט עסק חכם";
-      const welcomeMessage = getVal(["FirstMessage", "firstMessage", "welcomeMessage", "הודעת פתיחה", "First Message"]) || agent?.welcomeMessage || "";
-      const conversationFlow = getVal(["conversationFlow", "זרימת שיחה", "תסריט שיחה", "Conversation Flow"]) || agent?.conversationFlow || "";
-      const whatsappNumber = getVal(["ownerPhone", "טלפון בעל העסק", "phone", "whatsappNumber", "Owner Phone"]) || agent?.ownerPhone || agent?.whatsappNumber || agent?.phone || "972552502584";
+      const title = agent?.businessName || getVal(["businessName", "שם העסק"]) || agent?.name || agent?.title || "בוט עסק חכם";
+      const welcomeMessage = agent?.welcomeMessage || getVal(["FirstMessage", "firstMessage", "welcomeMessage", "הודעת פתיחה", "First Message"]);
+      const conversationFlow = agent?.conversationFlow || getVal(["conversationFlow", "זרימת שיחה", "תסריט שיחה", "Conversation Flow"]);
+      const whatsappNumber = agent?.ownerPhone || getVal(["ownerPhone", "טלפון בעל העסק", "phone", "whatsappNumber", "Owner Phone"]) || agent?.whatsappNumber || agent?.phone || "972552502584";
 
-      if (!agent && !n8nBotData && allAgents.length > 0) {
+      if (!agent && allAgents.length > 0) {
         agent = allAgents[0];
       }
 

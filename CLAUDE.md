@@ -107,9 +107,11 @@ This repo talks to WhatsApp through a **self-hosted Evolution API instance** (`/
 
 ## Chat log: n8n's `chat_history` read straight from Postgres
 
-`fetchLiveChats` (server.ts — used by `/api/chats`, "לוג שיחות", and `/api/crm/bot-chats`) runs n8n's chats-webhook query itself: `SELECT * FROM chat_history WHERE session_id LIKE '%<botId>%' ORDER BY id` (`readChatHistoryRows`), on `DATABASE_URL` (the same name as every other app; if `chat_history` isn't in that database — BotApp's is `botapp` — the other databases on the same server are searched for it with the same login, once per instance). If that fails (no table / no connection) it waits 5 minutes before trying the DB again and uses the old webhook (`…/webhook/932a697d-…`) meanwhile. The browser no longer calls that webhook itself; it only asks `/api/chats`.
+`fetchLiveChats` (server.ts — used by `/api/chats`, "לוג שיחות", and `/api/crm/bot-chats`) runs n8n's chats-webhook query itself: `SELECT * FROM chat_history WHERE session_id LIKE '%<botId>%' ORDER BY id` (`readChatHistoryRows`), on `DATABASE_URL` (the same name as every other app; if `chat_history` isn't in that database — BotApp's is `botapp` — the other databases on the same server are searched for it with the same login, once per instance). A failed read is tried once more, then the last rows this instance read are used (20 s pause); n8n's webhook is not asked any more. The browser no longer calls that webhook itself; it only asks `/api/chats`.
 
 ## n8n integration
+
+**Being switched off (Haim, 2026-12-27).** The workflow "WhatsApp Voice Transcription" is no longer needed for the chat history (Postgres), the bot's settings (`/api/public/bot-config` reads the agent; the "pull from n8n" buttons and `/api/fetch-config` are gone) or saving (`/api/sync` saves here and sends n8n a best-effort copy). What n8n may still answer, each logged as `[N8N] … → n8n: <why>` (`noteN8n`): WhatsApp numbers with no agent / switch off, Facebook Pages with the switch off / no token, Messenger without `FB_MESSENGER_TOKEN`, Instagram, and website chats whose switch is off (`/api/public/chat` asks n8n itself; no page calls n8n, the widget replaces its old address). No `[N8N]` lines for a few days = it can be turned off.
 
 `/api/whatsapp/n8n-credentials` exists — n8n (workflow automation) is mentioned as part of this product's toolset in earlier project notes, but the exact data flow through this endpoint wasn't traced during this exploration. Investigate `server.ts` directly before making changes here.
 

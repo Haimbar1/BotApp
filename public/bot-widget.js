@@ -7,7 +7,13 @@
 
   var userConfig = window.OpticsBotConfig || {};
   var botId = userConfig.botId || (currentScript ? currentScript.getAttribute('data-bot-id') : null) || 'bot_generic_252';
-  var webhookUrl = userConfig.webhookUrl || (currentScript ? currentScript.getAttribute('data-webhook-url') : null) || 'https://n8n.srv1239769.hstgr.cloud/webhook/65325d34-0c9e-4cc3-8b7c-c03c47105b3a';
+  // Every message goes to SmartEsek, which answers it or (the bot's website switch is off) asks n8n
+  // itself. Pages embedded long ago still carry n8n's address in data-webhook-url: it's replaced here.
+  var SMARTESEK_CHAT_URL = 'https://app.smartesek.com/api/public/chat';
+  var chatUrlOf = function(url) {
+    return !url || String(url).indexOf('/webhook/65325d34-') !== -1 ? SMARTESEK_CHAT_URL : url;
+  };
+  var webhookUrl = chatUrlOf(userConfig.webhookUrl || (currentScript ? currentScript.getAttribute('data-webhook-url') : null));
   var botTitle = userConfig.title || (currentScript ? currentScript.getAttribute('data-title') : null) || 'האופטיקה הטובה - מושב אמירים';
   var botSubtitle = userConfig.subtitle || (currentScript ? currentScript.getAttribute('data-subtitle') : null) || '';
   var whatsappNumber = userConfig.whatsappNumber || (currentScript ? currentScript.getAttribute('data-whatsapp') : null) || '972552502584';
@@ -2457,7 +2463,7 @@
     if (newConfig.title) botTitle = newConfig.title;
     if (newConfig.subtitle !== undefined) botSubtitle = newConfig.subtitle;
     if (newConfig.whatsappNumber) whatsappNumber = newConfig.whatsappNumber;
-    if (newConfig.webhookUrl) webhookUrl = newConfig.webhookUrl;
+    if (newConfig.webhookUrl) webhookUrl = chatUrlOf(newConfig.webhookUrl);
     if (newConfig.welcomeMessage !== undefined) welcomeMessage = newConfig.welcomeMessage;
     if (newConfig.conversationFlow !== undefined) conversationFlow = newConfig.conversationFlow;
 
@@ -2548,7 +2554,7 @@
     }
   };
 
-  // Fetch dynamic bot config from database endpoint or fallback to n8n webhook
+  // Fetch dynamic bot config from database endpoint 
   var fetchBotConfigFromDatabase = function() {
     if (!botId) return;
 
@@ -2570,32 +2576,7 @@
         if (!data) throw new Error('Empty local response');
         applyFetchedBotConfig(data);
       })
-      .catch(function(err) {
-        // Fallback: fetch directly from n8n GET webhook using botId parameter
-        var n8nGetUrl = 'https://n8n.srv1239769.hstgr.cloud/webhook/eacddf0e-4128-4097-8d47-62c142d05283';
-        var directN8nUrl = n8nGetUrl + (n8nGetUrl.indexOf('?') !== -1 ? '&' : '?') + 'botId=' + encodeURIComponent(botId);
-        fetch(directN8nUrl)
-          .then(function(res) {
-            if (!res.ok) return null;
-            return res.json();
-          })
-          .then(function(n8nData) {
-            if (!n8nData) return;
-            var item = Array.isArray(n8nData) ? (n8nData.find(function(x) {
-              return String(x.botId || x['Bot ID'] || x.id || '') === botId;
-            }) || n8nData[0]) : n8nData;
-
-            if (item) {
-              applyFetchedBotConfig({
-                welcomeMessage: item.FirstMessage || item.firstMessage || item.welcomeMessage || item['First Message'] || '',
-                conversationFlow: item.conversationFlow || item['Conversation Flow'] || '',
-                title: item.businessName || item.name || item.title || item['Business Name'] || '',
-                whatsappNumber: item.ownerPhone || item.phone || item.whatsappNumber || item['Owner Phone'] || ''
-              });
-            }
-          })
-          .catch(function(e) {});
-      });
+      .catch(function() {});
   };
 
   // Whether this bot is answered by SmartEsek's own bot engine instead of n8n (turned on per bot in

@@ -216,6 +216,8 @@ export async function initStorage(p: StoragePaths, defaults: { settings: any; ag
   if (url) {
     try {
       pool = new pg.Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 8000 });
+      // Without a listener an idle connection the database drops takes the whole server down
+      pool.on("error", (e) => console.warn("[STORAGE] pool error:", e?.message || e));
       await pool.query(`
         CREATE TABLE IF NOT EXISTS botapp_store (
           kind TEXT NOT NULL,
