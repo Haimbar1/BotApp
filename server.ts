@@ -4266,6 +4266,13 @@ export async function createApp() {
     return null;
   }
 
+  // Every Page of the businesses here (their vaults' FB_PAGE_ID)
+  async function ourPageIds(): Promise<Set<string>> {
+    const tenants = Array.from(new Set(readAgents().map((a: any) => agentTenant(a)).filter(Boolean))) as string[];
+    const ids = await Promise.all(tenants.map(async (t) => (await tenantSecret("FB_PAGE_ID", t)).trim()));
+    return new Set(ids.filter(Boolean));
+  }
+
   // The bot that answers this Page (its Facebook switch on) and the Page's token; null = n8n's.
   // Messenger needs a token of an app approved for pages_messaging — the vault's Page token (the system
   // user's app) wasn't ("Cannot message users who are not admins… until pages_messaging permission is
@@ -4372,7 +4379,25 @@ export async function createApp() {
     const ours: { entry: any; agent: any; token: string; messengerToken: string }[] = [];
     const theirs: any[] = [];
     const arrivals: Promise<unknown>[] = [];
-    for (const entry of payload.entry || []) {
+    const ourPages = await ourPageIds().catch(() => new Set<string>());
+    for (const original of payload.entry || []) {
+      // Comments written by one of our own Pages are never a customer's: n8n answers with one Page's
+      // token, so on another business's Page its reply came back as a new comment, answered again in a
+      // loop (2026-12-27, a comment every 6 seconds). A comment Meta delivers twice is taken once.
+      const changes: any[] = [];
+      for (const c of original?.changes || []) {
+        const v = c?.value || {};
+        if (c?.field === "feed" && v.item === "comment") {
+          if (ourPages.has(String(v.from?.id || "")) || String(v.from?.id || "") === String(original?.id || "")) {
+            console.log(`[FB] Page ${original?.id}: a comment by our own Page ${v.from.id} — skipped`);
+            continue;
+          }
+          if (v.verb === "add" && v.comment_id && !(await claimWaMessage(`fbin_${v.comment_id}`).catch(() => true))) continue;
+        }
+        changes.push(c);
+      }
+      if (original?.changes?.length && !changes.length && !original?.messaging?.length) continue;
+      const entry = original?.changes?.length ? { ...original, changes } : original;
       const tenant = await pageTenant(String(entry?.id || "")).catch(() => null);
       const found = await facebookAgentFor(tenant).catch(() => null);
       // proof for the bot's Facebook card that the Page's events arrive here (switched or not)
@@ -4396,7 +4421,7 @@ export async function createApp() {
         if (entry.changes?.length) ours.push({ entry: { id: entry.id, time: entry.time, changes: entry.changes }, ...found });
       } else ours.push({ entry, ...found });
     }
-    const forwarded = theirs.length ? toN8n(ours.length ? { ...payload, entry: theirs } : raw) : Promise.resolve();
+    const forwarded = theirs.length ? toN8n({ ...payload, entry: theirs }) : Promise.resolve();
 
     for (const { entry, agent, token, messengerToken } of ours) {
       for (const m of incomingFacebook({ object: "page", entry: [entry] })) {
