@@ -49,6 +49,7 @@ import {
   ChevronUp,
   ChevronDown
 } from "lucide-react";
+import LeadBots from "./components/LeadBots";
 import { motion, AnimatePresence } from "motion/react";
 import confetti from "canvas-confetti";
 import ReactMarkdown from "react-markdown";
@@ -5599,6 +5600,8 @@ ${videos || "(לא הוגדר)"}
                 </button>
               </div>
             </div>
+
+            <LeadBots token={sessionToken || ""} />
 
             {/* Admin inside a business: its agents only, or every business's */}
             {listBusiness && (() => {

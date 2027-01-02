@@ -55,6 +55,7 @@ we send a bill by hand (Haim: no price in the "אני רוצה את הבוט ה�
   sign-in of the customer; the portal gets `ref` instead of an e-mail) → `/my?bot=<id>`: connect their WhatsApp there, or send them a
   personal link (`/my#s=…`, 14 days) to do it themselves. `/my` lists the customers and the demos of the last month.
 - The button shows only when the portal answers that endpoint (`/api/my-bot/open`).
+- "בוטים של לידים (N)" above the agents' list (`src/components/LeadBots.tsx`, super admin) opens that list (`/my?all=1`). Haim calls them leads, not customers.
 
 ## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)
 

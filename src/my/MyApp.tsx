@@ -370,8 +370,8 @@ function Mine({ bot: first }: { bot: MyBot }) {
 const Everyone = ({ rows, demos }: { rows: Row[]; demos: DemoRow[] }) => (
   <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
     <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-      <h1 className="text-3xl font-black">הבוטים של הלקוחות ({rows.length})</h1>
-      <a href="/start" className={`min-h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>הדגמה ללקוח חדש</a>
+      <h1 className="text-3xl font-black">בוטים של לידים ({rows.length})</h1>
+      <a href="/start" className={`min-h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>הדגמה לליד חדש</a>
     </div>
     {!rows.length && <p className="text-lg text-slate-700">עוד אין. פתחו בוט מאחת ההדגמות שלמטה.</p>}
     <ul className="divide-y divide-slate-200 rounded-3xl bg-white border border-slate-200 px-6">
@@ -387,7 +387,7 @@ const Everyone = ({ rows, demos }: { rows: Row[]; demos: DemoRow[] }) => (
       ))}
     </ul>
     <h2 className="text-2xl font-black mt-12 mb-2">הדגמות מהחודש האחרון ({demos.length})</h2>
-    <p className="mb-4 text-slate-700">נכנסים להדגמה, מנסים, ואם היא טובה פותחים ממנה בוט ללקוח.</p>
+    <p className="mb-4 text-slate-700">נכנסים להדגמה, מנסים, ואם היא טובה פותחים ממנה בוט לליד.</p>
     <ul className="divide-y divide-slate-200 rounded-3xl bg-white border border-slate-200 px-6">
       {demos.map((d) => (
         <li key={d.id} className="py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -417,8 +417,10 @@ export default function MyApp() {
       window.history.replaceState({}, "", "/my");
     }
     if (back) window.history.replaceState({}, "", `/my${suffix}`);
+    // "בוטים של לידים" in the system: the list, also when this browser is signed in to a bot of its own
+    const list = new URLSearchParams(window.location.search).has("all");
     if (token()) {
-      try {
+      if (!list) try {
         return setBot((back ? await call<{ bot: MyBot }>("connected", {}) : await call<{ bot: MyBot }>("me")).bot);
       } catch (e: any) {
         if (e.status !== 401) return setError(e.message);
@@ -435,14 +437,15 @@ export default function MyApp() {
     load().catch((e) => setError(e.message));
   }, []);
 
-  const signedIn = !!store.get(MY_SESSION) && bot;
+  const signedIn = !!store.get(MY_SESSION) && bot && !asBot;
   return (
     <div dir="rtl" className="min-h-screen flex flex-col font-sans">
       <header className={`${DARK} text-white`}>
         <div className="max-w-6xl mx-auto flex items-center justify-between px-4 sm:px-6 h-16">
           <a href="https://www.smartesek.com/bots" className="font-black text-xl">עסק חכם</a>
           {signedIn && <button type="button" onClick={() => { store.set(MY_SESSION, ""); window.location.href = "/my"; }} className="px-4 py-2 rounded-full border border-white/25 text-sm font-semibold hover:bg-white/10 cursor-pointer">יציאה</button>}
-          {asBot && <a href="/my" className="px-4 py-2 rounded-full border border-white/25 text-sm font-semibold hover:bg-white/10">כל הלקוחות</a>}
+          {asBot && <a href="/my?all=1" className="px-4 py-2 rounded-full border border-white/25 text-sm font-semibold hover:bg-white/10">כל הבוטים של הלידים</a>}
+          {rows && <a href="/" className="px-4 py-2 rounded-full border border-white/25 text-sm font-semibold hover:bg-white/10">חזרה למערכת הבוטים</a>}
         </div>
       </header>
       <main className="flex-1 bg-[hsl(225,25%,97%)] text-slate-900">
