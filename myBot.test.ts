@@ -32,6 +32,7 @@ const vault: Record<string, string> = {};
 const opened: any[] = [];
 const sent: any[] = [];
 const told: any[] = [];
+const leads: string[] = [];
 const real = globalThis.fetch;
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (url: any, init: any) => {
@@ -78,6 +79,7 @@ before(async () => {
     ai: async () => generate, googleClientId: () => "client", read,
     session: (req: any) => sessions[String(req.headers.authorization || "").replace("Bearer ", "")] || null,
     isSuper: (s: any) => !!s.admin, vault: async (t: string) => (t === String(TENANT) ? vault : {}), forgetVault: () => {},
+    onInterest: async (w: any) => leads.push(w.phone),
     onNew: async (b: any) => told.push(b),
     google: async (c: string) => (c.includes("@") ? { email: c, name: "דנה כהן" } : null),
   };
@@ -102,6 +104,10 @@ test("only the demo's maker opens a bot, with a real account and phone - once", 
   assert.equal((await call("/api/my-bot", { ...claim, phone: "123" })).status, 400);
   assert.equal((await call("/api/my-bot", { credential: DANA })).body.code, "no-bot");
   assert.equal(opened.length, 0);
+  assert.equal((await call("/api/my-bot/interested", { ...claim, editKey: "guess" })).status, 403);
+  assert.equal((await call("/api/my-bot/interested", { ...claim, phone: "12" })).status, 400);
+  for (const phone of ["054-111-2222", "+972541112222", "0541112223", "0541112224", "0541112225"]) await call("/api/my-bot/interested", { ...claim, phone });
+  assert.deepEqual(leads, ["972541112222", "972541112223", "972541112224"]); // once a number, 3 a demo
   const made = await call("/api/my-bot", claim);
   assert.deepEqual([made.status, made.body.existing], [200, false]);
   assert.deepEqual([opened[0].typ, opened[0].email, opened[0].businessName], ["bot-customer", DANA, "פרחי דנה"]);

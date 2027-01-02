@@ -48,7 +48,8 @@ we send a bill by hand (Haim: no price in the "אני רוצה את הבוט ה�
 - Their WhatsApp: the first thing in `/api/webhooks/whatsapp` (`myBots.byNumber` - the portal's vault decides, `phone_number_id` in the table
   is only where to look first). Nothing of theirs goes to n8n, WhastAppSystem or the CRM. The ready questions come as a list under
   every answer. A message typed on the phone (`message_echoes`, when Meta sends them) keeps the bot quiet there for an hour.
-- We get a lead + note in SmartEsek's CRM and a staff alert for each new one (`onNew`), and see them all at `/my` (super admin; `?bot=<id>` opens one).
+- A lead in SmartEsek's own CRM (`ownLead` → its `/api/leads`, signed as the site; an old phone comes back as "פנייה חוזרת") already when the
+  phone is left, before Google (`/interested`), and again with the name + e-mail when the bot opens (`onNew`, plus a staff alert). We see them all at `/my` (super admin; `?bot=<id>` opens one).
 - Limits in `MY_LIMITS`: 30 new bots a day, 300 messages a day each (`MY_BOT_DAILY_LIMIT`). The owner gets no push when someone waits - only `/my`.
 - **We open one for a customer** (Haim, the same day): signed in as super admin, a demo page shows "לפתוח את הבוט הזה ללקוח" (`/for-customer`, no
   sign-in of the customer; the portal gets `ref` instead of an e-mail) → `/my?bot=<id>`: connect their WhatsApp there, or send them a

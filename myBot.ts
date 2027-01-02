@@ -49,6 +49,8 @@ export interface MyBotDeps {
   isSuper: (session: any) => boolean;
   vault: (tenantId: string) => Promise<Record<string, string>>;
   forgetVault: (tenantId: string) => void;
+  /** someone left a phone on a demo: a lead for us, before they sign in */
+  onInterest: (who: { phone: string; demo: Demo }) => Promise<unknown>;
   /** tells us about a new customer */
   onNew: (bot: MyBot) => Promise<unknown>;
   /** tests only */
@@ -383,6 +385,23 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     const had = (await all()).find((b) => b.data.demoId === demo.id);
     const bot = had || (await openFrom(demo, { email, name: short(req.body?.name, 60), phone })).bot;
     res.json({ id: bot.botId, existing: !!had });
+  }));
+
+  // The phone, before the Google sign-in: whoever stops there is still a lead (Haim, 2027-01-02)
+  app.post("/api/my-bot/interested", route(async (req, res) => {
+    const demo = await readDemo(String(req.body?.demoId || ""));
+    if (!demo || String(req.body?.editKey || "") !== demo.editKey) return res.status(403).json({ error: "רק מי שיצר את ההדגמה יכול להמשיך ממנה." });
+    const phone = normalizeIsraeliPhone(String(req.body?.phone || ""));
+    if (!phone) return res.status(400).json({ error: "כתבו מספר טלפון ישראלי תקין." });
+    if (await claimWaMessage(`my_lead_${demo.id}_${phone}`)) {
+      // up to 3 numbers of one demo; a CRM that is down doesn't stop the customer
+      for (const n of [1, 2, 3]) {
+        if (!(await claimWaMessage(`my_lead_${demo.id}#${n}`))) continue;
+        await deps.onInterest({ phone, demo }).catch((e) => console.error("[MY-BOT] the lead didn't reach the CRM:", e?.message));
+        break;
+      }
+    }
+    res.json({ ok: true });
   }));
 
   // Signs in, and the first time opens the bot from the demo

@@ -85,7 +85,15 @@ function Start({ onReady }: { onReady: (d: Demo) => void }) {
 /** The demo becomes their own bot: a phone, a Google account, and it's open. */
 function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clientId: string }) {
   const [phone, setPhone] = useState("");
-  const ok = /^(?:\+?972|0)\d{8,9}$/.test(phone.replace(/[\s-]/g, ""));
+  const [left, setLeft] = useState(false); // the phone is with us; now the sign-in
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const next = async () => {
+    setBusy(true);
+    setError("");
+    await api("/api/my-bot/interested", { demoId: demo.id, editKey, phone }).then(() => setLeft(true), (e) => setError(e.message));
+    setBusy(false);
+  };
   return (
     <>
       <h2 className="text-2xl font-black mb-2">אני רוצה את הבוט הזה</h2>
@@ -96,9 +104,14 @@ function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clien
         <li className="flex items-center gap-3"><LinkIcon size={19} className="shrink-0 text-emerald-300" aria-hidden /> לשלוח ללקוחות קישור לדף של הבוט</li>
       </ul>
       <p className="mb-5 font-bold text-emerald-300">החודש הראשון חינם, בלי כרטיס אשראי. קודם מנסים.</p>
-      <label htmlFor="phone" className="block mb-2 font-semibold">הטלפון שלכם</label>
-      <input id="phone" type="tel" dir="ltr" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-123-4567" className="w-full h-12 px-4 mb-4 rounded-xl bg-white text-slate-900 placeholder:text-slate-500 outline-none focus:ring-4 focus:ring-emerald-400/60" />
-      {ok ? <SignIn dark clientId={clientId} body={{ demoId: demo.id, editKey, phone }} link={`${window.location.origin}/d/${demo.id}#k=${editKey}`} /> : <p className="min-h-11 flex items-center text-white/85">כתבו טלפון, ואז נכנסים עם Google.</p>}
+      <form onSubmit={(e) => { e.preventDefault(); next(); }}>
+      <label htmlFor="phone" className="block mb-2 font-semibold">הטלפון שלכם, כדי שנוכל לעזור</label>
+      <input id="phone" type="tel" dir="ltr" autoComplete="tel" value={phone} onChange={(e) => { setPhone(e.target.value); setLeft(false); }} placeholder="050-123-4567" className="w-full h-12 px-4 mb-4 rounded-xl bg-white text-slate-900 placeholder:text-slate-500 outline-none focus:ring-4 focus:ring-emerald-400/60" />
+      {!left && <button disabled={busy || !phone.trim()} className={`w-full min-h-12 rounded-xl font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${PRIMARY}`}>{busy ? <Loader2 size={18} className="animate-spin" aria-hidden /> : <ArrowLeft size={18} aria-hidden />} המשך</button>}
+      {error && <p role="alert" className="mt-3 font-semibold text-red-200">{error}</p>}
+      </form>
+      {left && <p role="status" className="mb-3 font-semibold">קיבלנו. נשאר רק להיכנס עם Google:</p>}
+      {left && <SignIn dark clientId={clientId} body={{ demoId: demo.id, editKey, phone }} link={`${window.location.origin}/d/${demo.id}#k=${editKey}`} />}
       <p className="mt-6 mb-3 font-semibold">רוצים לשאול קודם?</p>
     </>
   );

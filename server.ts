@@ -4119,22 +4119,36 @@ export async function createApp() {
     isSuper,
     vault: vaultSecrets,
     forgetVault,
-    // a lead in SmartEsek's own CRM, and an alert to its staff
+    onInterest: async ({ phone, demo }) => {
+      // the name isn't known yet: a card that exists keeps its own, a new one is called by the business
+      const known: any = await crmForTenant("3")?.({ action: "customer", phone }).catch(() => null);
+      await ownLead({ phone, name: known?.found === false ? demo.businessName : "לא ידוע", noteText: `השאיר/ה טלפון בהדגמה של הבוט לעסק "${demo.businessName}" (${demo.site}). עוד לא נכנס/ה עם Google. ההדגמה: https://app.smartesek.com/d/${demo.id}` });
+    },
+    // the lead gets its name and e-mail, and our staff an alert
     onNew: async (b) => {
       const what = `פתח/ה לבד בוט לעסק "${b.data.businessName}" (${b.data.site}) ומחכה לשיחת היכרות.`;
-      const crm = crmForTenant("3");
-      const inCrm = async () => {
-        if (!crm) return;
-        await crm({ action: "ensure_lead", create_only: true, via: "web", phone: b.phone, name: b.data.ownerName || b.data.businessName, source: "בוט מההדגמה", note: what });
-        await crm({ action: "note", via: "web", phone: b.phone, title: "לקוח חדש של הבוט", text: what, important: true });
-      };
+      const name = b.data.ownerName || b.data.businessName;
       const done = await Promise.allSettled([
-        inCrm(),
-        reportWebChat({ tenantId: "3" }, `my-bot-${b.botId}`, b.data.ownerName || b.data.businessName, "outgoing", `לקוח חדש של הבוט: ${what}`, `לקוח חדש של הבוט: ${what}`, undefined, { phone: b.phone }),
+        ownLead({ phone: b.phone, name, email: b.email, noteText: `${what} הבוט: https://app.smartesek.com/my?bot=${b.botId}` }),
+        reportWebChat({ tenantId: "3" }, `my-bot-${b.botId}`, name, "outgoing", `לקוח חדש של הבוט: ${what}`, `לקוח חדש של הבוט: ${what}`, undefined, { phone: b.phone }),
       ]);
       for (const d of done) if (d.status === "rejected") console.error("[MY-BOT] a new customer's alert failed:", d.reason?.message || d.reason);
     },
   };
+  // A lead in SmartEsek's own CRM, the way its website's forms arrive: a phone that is already there comes back to the
+  // first stage as "פנייה חוזרת" (Haim, 2027-01-02 - a note on his old card looked like no lead at all)
+  async function ownLead(lead: { phone: string; name: string; email?: string; noteText: string }) {
+    const token = jwt.sign({ typ: "site", portalTenantId: 3 }, process.env.SSO_SHARED_SECRET as string, { expiresIn: "2m" });
+    const r = await fetch(`${CRM_URL}/api/leads`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-site-token": token },
+      body: JSON.stringify({ ...lead, source: "הדגמת בוט", labels: ["הדגמת בוט"], authorName: "הדגמת הבוט" }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const d: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`CRM ${r.status} ${d?.error || ""}`);
+    console.log(`[MY-BOT] lead ${d?.id} in the CRM${d?.merged ? " (came back)" : ""}`);
+  }
   const myBots = myBotWhatsApp(myBotDeps);
 
   app.post("/api/webhooks/whatsapp", async (req: any, res: any) => {
