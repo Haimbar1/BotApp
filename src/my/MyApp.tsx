@@ -100,13 +100,14 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
   };
 
   const page = `${window.location.origin}/w/${bot.id}`;
+  const tell = (step: "link" | "code") => void call("step", { step }).catch(() => {});
   const webPage = bot.web && (
       <Card title="הדף של הבוט שלכם" icon={<Bot size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />}>
         <p className="mb-3 text-slate-700">דף מוכן עם הבוט, בלי להתקין כלום. אפשר לשלוח את הקישור ללקוחות, או לשים אותו בפייסבוק ובאינסטגרם.</p>
         <p dir="ltr" className="p-3 rounded-xl bg-slate-100 font-semibold break-all">{page.replace("https://", "")}</p>
         <div className="flex flex-wrap gap-3 mt-4">
-          <a href={page} target="_blank" rel="noopener noreferrer" className={`h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>פתיחת הדף</a>
-          <CopyButton text={page} label="העתקת הקישור" className="border border-slate-300" />
+          <a href={page} target="_blank" rel="noopener noreferrer" onClick={() => tell("link")} className={`h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>פתיחת הדף</a>
+          <CopyButton text={page} onCopy={() => tell("link")} label="העתקת הקישור" className="border border-slate-300" />
         </div>
       </Card>
   );
@@ -115,7 +116,7 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
         <p className="mb-3 text-slate-700">מדביקים את השורה הזאת באתר, לפני <code dir="ltr">&lt;/body&gt;</code>. אפשר לשלוח אותה למי שמטפל לכם באתר.</p>
         <pre dir="ltr" tabIndex={0} className={`p-4 rounded-xl bg-slate-900 text-slate-50 text-sm whitespace-pre-wrap break-all ${FOCUS}`}>{code}</pre>
         <div className="flex flex-wrap gap-3 mt-4">
-          <CopyButton text={code} label="העתקת הקוד" className={PRIMARY} />
+          <CopyButton text={code} onCopy={() => tell("code")} label="העתקת הקוד" className={PRIMARY} />
         </div>
       </Card>
   );

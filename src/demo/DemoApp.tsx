@@ -9,6 +9,13 @@ import { DARK, FOCUS, PRIMARY, WhatsAppButton, WhatsAppIcon, api, officePhone, o
 
 interface Demo extends Lesson { id: string; site: string; businessName: string; welcome: string; suggestions: string[]; left: number }
 const DEMO = "/api/public/demo";
+/** Where the visitor came from: the marks the landing page passed on, or those of a link straight to here. */
+const arrival = () => {
+  const q = Object.fromEntries(new URLSearchParams(window.location.search));
+  if (Object.keys(q).some((k) => /^(utm_|fbclid|gclid|ad_id|ref$)/.test(k))) return q;
+  const host = document.referrer ? new URL(document.referrer).hostname : "";
+  return !host || /(^|\.)smartesek\.com$/.test(host) ? q : { ...q, ref: host };
+};
 const keyOf = (id: string) => `demo_key_${id}`;
 
 const Header = () => (
@@ -32,7 +39,7 @@ function Start({ onReady }: { onReady: (d: Demo) => void }) {
     setBusy(true);
     setError("");
     try {
-      const out = await api<{ demo: Demo; editKey: string }>(DEMO, { site: site.trim() });
+      const out = await api<{ demo: Demo; editKey: string }>(DEMO, { site: site.trim(), from: arrival() });
       store.set(keyOf(out.demo.id), out.editKey);
       window.history.replaceState({}, "", `/d/${out.demo.id}`);
       onReady(out.demo);
@@ -234,7 +241,7 @@ function DemoPage({ demo: first }: { demo: Demo }) {
             </div>
             <Chat
               base={`${DEMO}/${demo.id}`} bot={demo} look={look} note="הדגמה של הבוט" keep={`demo_chat_${demo.id}`}
-              left={demo.left} limitNote="ההדגמה הסתיימה" className="h-[640px] max-h-[82dvh] rounded-3xl shadow-xl shadow-slate-400/30"
+              left={demo.left} limitNote="ההדגמה הסתיימה" extra={editKey ? { editKey } : undefined} className="h-[640px] max-h-[82dvh] rounded-3xl shadow-xl shadow-slate-400/30"
             />
           </div>
           <div className="min-w-0 space-y-6">

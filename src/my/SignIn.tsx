@@ -8,9 +8,10 @@ export const MY_SESSION = "mybot_session";
 // Google refuses to sign in inside Facebook's / Instagram's own browser
 const INSIDE_APP = /FBAN|FBAV|Instagram|Line\/|; wv\)/.test(navigator.userAgent);
 
-export function CopyButton({ text, label, className = "" }: { text: string; label: string; className?: string }) {
+export function CopyButton({ text, label, className = "", onCopy }: { text: string; label: string; className?: string; onCopy?: () => void }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
+    onCopy?.();
     try {
       await navigator.clipboard.writeText(text);
       setDone(true);

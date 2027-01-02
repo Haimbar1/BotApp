@@ -8,7 +8,8 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { storagePool } from "./storage.js";
-import { knowledgeView, learnedView, readDemo, recentDemos, teachPart, type Demo } from "./demo.js";
+import { patchDemo, knowledgeView, learnedView, readDemo, recentDemos, teachPart, type Demo } from "./demo.js";
+import { PAGE_STEPS, did, journeyText, type Arrival, type Step } from "./leadJourney.js";
 import { answer, learnDeep, short, storable, transcribe, type ChatFile, type Generate, type Knowledge, type ReadPages, type Said } from "./botBrain.js";
 import { listFiles, readFile, saveWhole } from "./chatFiles.js";
 import { registerChatRoutes, safely } from "./chatRoutes.js";
@@ -40,6 +41,8 @@ interface Data extends Knowledge {
 }
 export interface MyBot { botId: string; tenantId: string; email: string; phone: string; number: string; createdAt: string; data: Data }
 
+export interface LeadCard { key: string; phone: string; name: string; email: string; site: string; business: string; text: string; from?: Arrival; returning?: boolean }
+
 export interface MyBotDeps {
   /** generateContent for this business: its own key, else SmartEsek's */
   ai: (tenantId: string) => Promise<Generate | null>;
@@ -49,8 +52,8 @@ export interface MyBotDeps {
   isSuper: (session: any) => boolean;
   vault: (tenantId: string) => Promise<Record<string, string>>;
   forgetVault: (tenantId: string) => void;
-  /** someone left a phone on a demo: a lead for us, before they sign in */
-  onInterest: (who: { phone: string; demo: Demo }) => Promise<unknown>;
+  /** the lead's card in our CRM: who, from which site, their bot, and what they did so far. `from` = make the card if there's none */
+  lead: (who: LeadCard) => Promise<unknown>;
   /** tells us about a new customer */
   onNew: (bot: MyBot) => Promise<unknown>;
   /** tests only */
@@ -235,6 +238,32 @@ export function whatsappReply(to: string, reply: string, questions: string[]): a
   return long ? [text(reply), list] : [list];
 }
 
+const APP = "https://app.smartesek.com";
+/** Sends the lead's card as it is now. `make` = a card is made when there is none; `returning` = an older card comes back to "חדש". */
+export async function demoProgress(deps: Pick<MyBotDeps, "lead">, demo: Demo, more: { name?: string; email?: string; bot?: MyBot; make?: boolean; returning?: boolean } = {}) {
+  const botId = more.bot?.botId || demo.leadBot;
+  const other = more.bot && more.bot.data.demoId !== demo.id ? `כבר היה לו בוט של ${more.bot.data.site}, ונכנס אליו. ההדגמה החדשה: ${APP}/d/${demo.id}` : "";
+  await deps.lead({
+    key: demo.id, phone: demo.leadPhone || "", name: more.name || "", email: more.email || "", site: demo.site, business: demo.businessName,
+    text: await journeyText(demo.id, { business: demo.businessName, url: demo.url, botUrl: botId ? `${APP}/my?bot=${botId}` : `${APP}/d/${demo.id}`, hasBot: !!botId, remark: other }),
+    ...(more.make ? { from: demo.from || {}, returning: more.returning } : {}),
+  });
+}
+/** A step of someone who has a bot already; the card is sent again only when it's their first time (or `always`). */
+async function botStep(deps: Pick<MyBotDeps, "lead">, b: MyBot, step: Step | null, always = false) {
+  try {
+    const first = step ? await did(b.data.demoId, step) : false;
+    if (!b.phone || !(first || always)) return;
+    const email = b.email.startsWith("ref:") ? "" : b.email;
+    await deps.lead({
+      key: b.data.demoId, phone: b.phone, name: b.data.ownerName, email, site: b.data.site, business: b.data.businessName,
+      text: await journeyText(b.data.demoId, { business: b.data.businessName, url: b.data.url, botUrl: `${APP}/my?bot=${b.botId}`, hasBot: true }),
+    });
+  } catch (e: any) {
+    console.error("[MY-BOT] the lead's card wasn't updated:", e?.message);
+  }
+}
+
 export function myBotWhatsApp(deps: MyBotDeps) {
   /** The self-made bot this number belongs to. The portal decides: the number kept here is only where to look first. */
   async function byNumber(number: string, everywhere = false): Promise<MyBot | null> {
@@ -317,6 +346,7 @@ export function myBotWhatsApp(deps: MyBotDeps) {
     await patch(b.botId, { waAt: new Date().toISOString(), waError: token ? "" : "no token" });
     if (!token || !b.data.whatsapp) return;
     for (const m of messages) if (await claimWaMessage(m.id)) await answerOne(b, m, token, deadline);
+    await botStep(deps, b, "live_wa");
   }
   return { byNumber, handle };
 }
@@ -367,6 +397,7 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     };
     // pressed twice: the first one made it
     if (!(await insert(bot))) return { bot: (await find("email", who.email))!, isNew: false };
+    await did(demo.id, "opened");
     console.log(`[MY-BOT] ${bot.botId} opened for business ${bot.tenantId}`);
     return { bot, isNew: true };
   }
@@ -384,6 +415,7 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     const email = `ref:${demo.id}`;
     const had = (await all()).find((b) => b.data.demoId === demo.id);
     const bot = had || (await openFrom(demo, { email, name: short(req.body?.name, 60), phone })).bot;
+    await botStep(deps, bot, null, true); // a lead who left a phone and stopped: his card gets the bot
     res.json({ id: bot.botId, existing: !!had });
   }));
 
@@ -393,11 +425,14 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     if (!demo || String(req.body?.editKey || "") !== demo.editKey) return res.status(403).json({ error: "רק מי שיצר את ההדגמה יכול להמשיך ממנה." });
     const phone = normalizeIsraeliPhone(String(req.body?.phone || ""));
     if (!phone) return res.status(400).json({ error: "כתבו מספר טלפון ישראלי תקין." });
+    demo.leadPhone = phone;
     if (await claimWaMessage(`my_lead_${demo.id}_${phone}`)) {
+      await patchDemo(demo.id, { leadPhone: phone });
+      await did(demo.id, "phone");
       // up to 3 numbers of one demo; a CRM that is down doesn't stop the customer
       for (const n of [1, 2, 3]) {
         if (!(await claimWaMessage(`my_lead_${demo.id}#${n}`))) continue;
-        await deps.onInterest({ phone, demo }).catch((e) => console.error("[MY-BOT] the lead didn't reach the CRM:", e?.message));
+        await demoProgress(deps, demo, { make: true, returning: true }).catch((e) => console.error("[MY-BOT] the lead didn't reach the CRM:", e?.message));
         break;
       }
     }
@@ -410,12 +445,27 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     if (!who) return res.status(401).json({ error: "הכניסה עם Google לא הושלמה. נסו שוב." });
     const enter = (b: MyBot, existing: boolean) => res.json({ token: enterToken(b, 30), existing });
     const had = await find("email", who.email);
-    if (had) return enter(had, true);
-
     const demo = await readDemo(String(req.body?.demoId || ""));
+    const typed = normalizeIsraeliPhone(String(req.body?.phone || ""));
+    // Signed in: the card gets the name and the e-mail - also of someone who has a bot already, which used to be missed
+    const signedIn = async (bot: MyBot) => {
+      if (!demo || !typed || String(req.body?.editKey || "") !== demo.editKey) return;
+      try {
+        demo.leadPhone = typed;
+        await did(demo.id, "google");
+        await patchDemo(demo.id, { leadPhone: typed, leadBot: bot.botId });
+        await demoProgress(deps, demo, { ...who, bot, make: true });
+      } catch (e: any) {
+        console.error("[MY-BOT] the lead's card didn't get the name:", e?.message);
+      }
+    };
+    if (had) {
+      await signedIn(had);
+      return enter(had, true);
+    }
     if (!demo) return res.status(404).json({ error: "אין עדיין בוט לחשבון הזה. מתחילים מהדגמה קצרה.", code: "no-bot" });
     if (String(req.body?.editKey || "") !== demo.editKey) return res.status(403).json({ error: "רק מי שיצר את ההדגמה יכול להפוך אותה לבוט. צרו הדגמה משלכם.", code: "not-yours" });
-    const phone = normalizeIsraeliPhone(String(req.body?.phone || ""));
+    const phone = typed;
     if (!phone) return res.status(400).json({ error: "כתבו מספר טלפון ישראלי תקין." });
     if ((await claimsToday()) >= MY_LIMITS.claimsPerDay) {
       console.error("[MY-BOT] today's new bots are over the limit");
@@ -423,11 +473,24 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     }
     const { bot: b, isNew } = await openFrom(demo, { ...who, phone });
     if (!isNew) return enter(b, true);
-    await deps.onNew(b).catch((e) => console.error("[MY-BOT] telling us about a new customer failed:", e?.message));
+    await Promise.all([signedIn(b), deps.onNew(b).catch((e) => console.error("[MY-BOT] telling us about a new customer failed:", e?.message))]);
     return enter(b, false);
   }));
 
-  app.get("/api/my-bot/me", mine(async (b, _req, res) => res.json({ bot: await view(b) })));
+  app.get("/api/my-bot/me", mine(async (b, req, res) => {
+    const v = await view(b);
+    // ours isn't the customer's step, but once a day it brings the card up to date
+    if (isUs(req)) await botStep(deps, b, null, await claimWaMessage(`my_card_${b.botId}_${new Date().toISOString().slice(0, 10)}`));
+    else await botStep(deps, b, "page");
+    if (v.connected) await botStep(deps, b, "wa_on");
+    res.json({ bot: v });
+  }));
+  // what only the page knows: the code or the link was copied
+  app.post("/api/my-bot/step", mine(async (b, req, res) => {
+    const step = PAGE_STEPS.find((s) => s === req.body?.step);
+    if (step && !isUs(req)) await botStep(deps, b, step);
+    res.json({ ok: true });
+  }));
   app.get("/api/my-bot/learned", mine(async (b, _req, res) => res.json(learnedView(b.data))));
 
   app.post("/api/my-bot/settings", mine(async (b, req, res) => {
@@ -468,6 +531,7 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     const extra = [b.data.extra, text].filter(Boolean).join("\n");
     if (extra.length > MY_LIMITS.extraChars) return res.status(400).json({ error: "יש כבר הרבה תוספות. מחקו מה שלא צריך ונסו שוב." });
     await patch(b.botId, { extra });
+    if (!isUs(req)) await botStep(deps, b, "taught");
     res.json({ done: true, learned: text });
   }));
 
@@ -480,15 +544,18 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     res.json({ bot: await view((await find("botId", b.botId))!) });
   }));
 
-  app.post("/api/my-bot/connect", mine(async (b, _req, res) => {
+  app.post("/api/my-bot/connect", mine(async (b, req, res) => {
     const out = await portal("bot-connect-url", { typ: "bot-connect", tenantId: b.tenantId });
     if (!out.data?.url) return res.status(503).json({ error: "החיבור לוואטסאפ לא זמין כרגע. כתבו לנו ונחבר יחד." });
+    if (!isUs(req)) await botStep(deps, b, "wa_start");
     res.json({ url: out.data.url });
   }));
   // back from Meta's window: read the vault afresh
   app.post("/api/my-bot/connected", mine(async (b, _req, res) => {
     deps.forgetVault(b.tenantId);
-    res.json({ bot: await view(b) });
+    const v = await view(b);
+    if (v.connected) await botStep(deps, b, "wa_on");
+    res.json({ bot: v });
   }));
 
   app.get("/api/my-bot/inbox", mine(async (b, _req, res) => {
@@ -545,11 +612,13 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
         tooMany(`${b.botId}|${ip}`) || !(await count(b.botId, "used", MY_LIMITS.messagesPerDay))
           ? { refused: "יש כרגע הרבה פניות. נסו שוב מאוחר יותר." }
           : {},
-      after: (t) =>
-        keep(b, {
+      after: async (t) => {
+        await keep(b, {
           session: t.session, channel: "web", test, message: t.message, file: t.file, reply: t.answer?.reply,
           handoff: t.answer?.handoff ? t.answer.request || t.message : "", name: t.answer?.name, phone: t.answer?.phone,
-        }),
+        });
+        await botStep(deps, b, test ? "tested" : "live_web");
+      },
     };
   });
 }

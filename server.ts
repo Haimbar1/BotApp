@@ -33,7 +33,8 @@ import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribe
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, instagramEventKinds, instagramInbox, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { registerDemoRoutes } from "./demo.js";
-import { myBotWhatsApp, registerMyBotRoutes, type MyBotDeps } from "./myBot.js";
+import { demoProgress, myBotWhatsApp, registerMyBotRoutes, type MyBotDeps } from "./myBot.js";
+import { leadSource } from "./leadJourney.js";
 import { fetchPublic } from "./publicFetch.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
@@ -4119,30 +4120,35 @@ export async function createApp() {
     isSuper,
     vault: vaultSecrets,
     forgetVault,
-    onInterest: async ({ phone, demo }) => {
-      // the name isn't known yet: a card that exists keeps its own, a new one is called by the business
-      const known: any = await crmForTenant("3")?.({ action: "customer", phone }).catch(() => null);
-      await ownLead({ phone, name: known?.found === false ? demo.businessName : "לא ידוע", noteText: `השאיר/ה טלפון בהדגמה של הבוט לעסק "${demo.businessName}" (${demo.site}). עוד לא נכנס/ה עם Google. ההדגמה: https://app.smartesek.com/d/${demo.id}` });
+    // the lead's card: one note there, rewritten as they go on (the CRM's demoLead.ts)
+    lead: async ({ from, returning, ...card }) => {
+      const crm = crmForTenant("3");
+      if (!crm || !card.phone) return;
+      const make = async (known: boolean) => {
+        // the name isn't known yet: a card that exists keeps its own, a new one is called by the business
+        await ownLead({ phone: card.phone, name: known ? "לא ידוע" : card.business, ...leadSource(from) });
+      };
+      if (returning) await make(((await crm({ action: "customer", phone: card.phone }).catch(() => null)) as any)?.found !== false);
+      const r: any = await crm({ action: "demo_progress", ...card });
+      if (r?.found || !from || returning) return;
+      await make(false);
+      await crm({ action: "demo_progress", ...card });
     },
-    // the lead gets its name and e-mail, and our staff an alert
+    // an alert to our staff
     onNew: async (b) => {
       const what = `פתח/ה לבד בוט לעסק "${b.data.businessName}" (${b.data.site}) ומחכה לשיחת היכרות.`;
       const name = b.data.ownerName || b.data.businessName;
-      const done = await Promise.allSettled([
-        ownLead({ phone: b.phone, name, email: b.email, noteText: `${what} הבוט: https://app.smartesek.com/my?bot=${b.botId}` }),
-        reportWebChat({ tenantId: "3" }, `my-bot-${b.botId}`, name, "outgoing", `לקוח חדש של הבוט: ${what}`, `לקוח חדש של הבוט: ${what}`, undefined, { phone: b.phone }),
-      ]);
-      for (const d of done) if (d.status === "rejected") console.error("[MY-BOT] a new customer's alert failed:", d.reason?.message || d.reason);
+      await Promise.resolve(reportWebChat({ tenantId: "3" }, `my-bot-${b.botId}`, name, "outgoing", `לקוח חדש של הבוט: ${what}`, `לקוח חדש של הבוט: ${what}`, undefined, { phone: b.phone }));
     },
   };
   // A lead in SmartEsek's own CRM, the way its website's forms arrive: a phone that is already there comes back to the
   // first stage as "פנייה חוזרת" (Haim, 2027-01-02 - a note on his old card looked like no lead at all)
-  async function ownLead(lead: { phone: string; name: string; email?: string; noteText: string }) {
+  async function ownLead(lead: { phone: string; name: string; source: string; campaign?: string; ad?: string; audience?: string; adId?: string; fbclid?: string }) {
     const token = jwt.sign({ typ: "site", portalTenantId: 3 }, process.env.SSO_SHARED_SECRET as string, { expiresIn: "2m" });
     const r = await fetch(`${CRM_URL}/api/leads`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-site-token": token },
-      body: JSON.stringify({ ...lead, source: "הדגמת בוט", labels: ["הדגמת בוט"], authorName: "הדגמת הבוט" }),
+      body: JSON.stringify({ ...lead, labels: ["הדגמת בוט"], authorName: "מערכת (הדגמת הבוט)" }),
       signal: AbortSignal.timeout(20000),
     });
     const d: any = await r.json().catch(() => ({}));
@@ -5748,6 +5754,7 @@ export async function createApp() {
       const client = await geminiFor("3");
       return client && ((params: any) => generateWithFallback(client, params));
     },
+    onProgress: (demo) => demoProgress(myBotDeps, demo),
   });
 
   registerMyBotRoutes(app, myBotDeps);

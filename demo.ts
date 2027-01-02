@@ -5,6 +5,7 @@
 // The AI of a demo runs on SmartEsek's own key (the visitor has no business, so no key, yet) -
 // Haim's decision, 2027-01-02. DEMO_ENABLED=0 turns demos off. Everything here is capped: demos per visitor and per
 // day, messages per demo, the length of each message, 30 days.
+import { cleanArrival, did, type Arrival } from "./leadJourney.js";
 import crypto from "crypto";
 import { storagePool } from "./storage.js";
 import { isPublicUrl } from "./publicFetch.js";
@@ -28,6 +29,10 @@ export interface Demo extends Knowledge {
   editKey: string;
   used: number;
   expiresAt: string;
+  /** where they came from (leadJourney.ts), their phone once they left it, and the bot it became */
+  from?: Arrival;
+  leadPhone?: string;
+  leadBot?: string;
 }
 
 export interface DemoDeps {
@@ -35,6 +40,8 @@ export interface DemoDeps {
   ai: () => Promise<Generate | null>;
   /** tests only: a fake site */
   read?: ReadPages;
+  /** whoever made this demo did something more, and we have their phone */
+  onProgress?: (demo: Demo) => Promise<unknown>;
 }
 
 // ---- Storage: a table of its own; without a database, memory (local development only) ----
@@ -81,7 +88,7 @@ async function reserve(id: string, visitor: string, expiresAt: string) {
 }
 
 /** Writes only the given fields, so learning in the background and the owner's additions don't undo each other. */
-async function patchDemo(id: string, fields: Partial<Demo>) {
+export async function patchDemo(id: string, fields: Partial<Demo>) {
   const pool = await db();
   if (pool) await pool.query("UPDATE botapp_demos SET data = data || $2::jsonb WHERE id = $1", [id, storable(fields)]);
   else {
@@ -171,6 +178,15 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
   };
   const route = (fn: (req: any, res: any) => Promise<unknown>) => safely("DEMO", fn);
   const GONE = "ההדגמה לא נמצאה או שפג תוקפה.";
+  // Kept for the lead's card; a failure here never reaches the visitor
+  const progress = async (demo: Demo, step: "asked" | "taught", detail = "") => {
+    try {
+      await did(demo.id, step, detail);
+      if (demo.leadPhone) await deps.onProgress?.(demo);
+    } catch (e: any) {
+      console.error("[DEMO] the lead's progress wasn't kept:", e?.message);
+    }
+  };
   const gone = (res: any) => res.status(404).json({ error: GONE });
 
   app.post("/api/public/demo", route(async (req, res) => {
@@ -192,8 +208,9 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
 
     const learned = await learnFirst(generate, site, deps.read);
     if (!learned) return res.status(422).json({ error: "לא הצלחנו לקרוא את האתר. ייתכן שהוא חוסם סריקה. כתבו לנו ונכין לכם הדגמה." });
-    const demo: Demo = { ...learned, id, site: new URL(site).hostname.replace(/^www\./, ""), url: site, editKey: crypto.randomBytes(18).toString("base64url"), used: 0, expiresAt };
+    const demo: Demo = { ...learned, id, site: new URL(site).hostname.replace(/^www\./, ""), url: site, editKey: crypto.randomBytes(18).toString("base64url"), used: 0, expiresAt, from: cleanArrival(req.body?.from) };
     await patchDemo(id, demo);
+    await did(id, "demo").catch((e) => console.error("[DEMO] the step wasn't kept:", e?.message));
     console.log(`[DEMO] ${id} created for ${demo.site} (${demo.pages.length} pages)`);
     res.json({ demo: publicView(demo), editKey: demo.editKey });
   }));
@@ -238,10 +255,11 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
     if (!text) return res.status(400).json({ error: "כתבו מה הבוט צריך לדעת." });
     const extra = [demo.extra, text].filter(Boolean).join("\n").slice(-DEMO_LIMITS.extraChars);
     await patchDemo(demo.id, { extra });
+    await progress(demo, "taught");
     res.json({ done: true, learned: text });
   }));
 
-  registerChatRoutes(app, "/api/public/demo", "DEMO", async (id) => {
+  registerChatRoutes(app, "/api/public/demo", "DEMO", async (id, req) => {
     const demo = await readDemo(id);
     if (!demo) return { status: 404, error: GONE };
     const generate = await deps.ai();
@@ -252,6 +270,10 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
       take: async () => {
         const used = await countMessage(demo.id);
         return used === null ? { refused: "הגעתם לסוף ההדגמה. רוצים להמשיך? דברו איתנו." } : { left: DEMO_LIMITS.messages - used };
+      },
+      // the link can be shared (and we open it too): only its maker's questions are theirs
+      after: async (t) => {
+        if (String(req.body?.editKey || "") === demo.editKey) await progress(demo, "asked", [t.file && `[קובץ: ${t.file.name}]`, t.message].filter(Boolean).join(" "));
       },
     };
   });

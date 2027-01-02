@@ -17,7 +17,7 @@ export const LOOKS = {
   site: { header: "bg-[hsl(230,80%,50%)]", page: "bg-slate-100", mine: "bg-[hsl(230,80%,55%)] text-white" },
 } as const;
 
-export default function Chat({ base, bot, look, note, keep, left: startLeft, limitNote, onClose, test, className = "" }: {
+export default function Chat({ base, bot, look, note, keep, left: startLeft, limitNote, onClose, test, extra, className = "" }: {
   /** the bot's address on the server; /chat, /voice and /file are under it */
   base: string;
   bot: ChatBot;
@@ -29,6 +29,8 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
   limitNote?: string;
   onClose?: () => void;
   test?: boolean;
+  /** sent with every message */
+  extra?: Record<string, string>;
   className?: string;
 }) {
   const kept = useRef<{ session: string; messages: Msg[]; at: number } | null>(null);
@@ -83,7 +85,7 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
     setBusy(attached ? "קורא את הקובץ..." : "מקליד...");
     try {
       const fileId = attached ? (await sendFile(attached, (p) => api<{ id: string }>(`${base}/file`, { session, ...p }))).id : undefined;
-      const out = await api<{ reply: string; left: number | null }>(`${base}/chat`, { session, message, history, fileId });
+      const out = await api<{ reply: string; left: number | null }>(`${base}/chat`, { ...extra, session, message, history, fileId });
       if (out.reply) setMessages((m) => [...m, { from: "bot", text: out.reply }]);
       if (out.left != null) setLeft(out.left);
     } catch (e: any) {

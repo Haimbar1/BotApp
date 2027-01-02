@@ -33,6 +33,7 @@ const opened: any[] = [];
 const sent: any[] = [];
 const told: any[] = [];
 const leads: string[] = [];
+const cards: any[] = [];
 const real = globalThis.fetch;
 const json = (o: any, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (url: any, init: any) => {
@@ -79,7 +80,7 @@ before(async () => {
     ai: async () => generate, googleClientId: () => "client", read,
     session: (req: any) => sessions[String(req.headers.authorization || "").replace("Bearer ", "")] || null,
     isSuper: (s: any) => !!s.admin, vault: async (t: string) => (t === String(TENANT) ? vault : {}), forgetVault: () => {},
-    onInterest: async (w: any) => leads.push(w.phone),
+    lead: async (w: any) => { cards.push(w); if (w.returning) leads.push(w.phone); },
     onNew: async (b: any) => told.push(b),
     google: async (c: string) => (c.includes("@") ? { email: c, name: "דנה כהן" } : null),
   };
@@ -112,6 +113,11 @@ test("only the demo's maker opens a bot, with a real account and phone - once", 
   assert.deepEqual([made.status, made.body.existing], [200, false]);
   assert.deepEqual([opened[0].typ, opened[0].email, opened[0].businessName], ["bot-customer", DANA, "פרחי דנה"]);
   assert.equal(told[0].phone, "972541112222");
+  const card = cards.at(-1);
+  assert.equal(card.phone, "972541112222");
+  assert.ok(card.name && card.email, "the Google name and address are on the card");
+  assert.match(card.text, /הבוט שלו: https:\/\/app\.smartesek\.com\/my\?bot=/);
+  assert.match(card.text, /השאיר\/ה טלפון[\s\S]*נכנס\/ה עם Google/);
   const again = await call("/api/my-bot", { credential: DANA });
   assert.equal(again.body.existing, true);
   assert.equal(opened.length, 1);
