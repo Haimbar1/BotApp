@@ -20,7 +20,7 @@ const generate = async (params: any) => {
   asked.push(params);
   return params.config.responseMimeType
     ? { text: JSON.stringify({ businessName: "פרחי גליל", facts: ["זר גדול עולה 180 ₪", "פתוחים א'-ה' 9:00-19:00", "רחוב הגפן 4, כרמיאל"], welcome: "היי, הגעתם לפרחי גליל! איך אפשר לעזור?", suggestions: ["כמה עולה זר גדול?", "עד מתי אתם פתוחים?"] }) }
-    : { text: "זר גדול עולה 180 ₪. נשמח לראות אתכם!" };
+    : { text: "**זר גדול** עולה 180 ₪. נשמח לראות אתכם!" };
 };
 
 let base = "";
@@ -81,6 +81,7 @@ test("make a demo, talk to it, teach it", async () => {
 
   const said = await call(`/${demo.id}/chat`, { message: "כמה עולה זר?", history: [{ from: "bot", text: "היי" }, { from: "customer", text: "שלום" }] });
   assert.equal(said.body.left, DEMO_LIMITS.messages - 1);
+  assert.match(said.body.reply, /^זר גדול עולה/);
   const last = asked.at(-1);
   assert.match(last.config.systemInstruction, /משלוח עולה 30 ₪/);
   assert.deepEqual(last.contents.map((c: any) => c.role), ["user", "user"]);

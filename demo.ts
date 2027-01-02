@@ -326,7 +326,7 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
       }),
       30000
     );
-    const reply = short(out?.text, 2000);
+    const reply = short(out?.text, 2000).replace(/\*\*(.+?)\*\*/g, "$1"); // it writes Markdown bold though told not to
     if (!reply) throw new Error("empty answer from the AI");
     res.json({ reply, left: DEMO_LIMITS.messages - used });
   }));
