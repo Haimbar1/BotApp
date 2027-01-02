@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Globe, Loader2, Phone, ShieldCheck } from "lucide-react";
 import Chat from "../chat/Chat";
 import Learned, { type Lesson } from "../chat/Learned";
+import SignIn from "../my/SignIn";
 import { DARK, FOCUS, PRIMARY, WhatsAppButton, WhatsAppIcon, api, officePhone, officeWhatsapp, store } from "../chat/ui";
 
 // The public demo of a visitor's bot: /start (one field) → /d/<id> (talk to it). Server side: demo.ts.
@@ -81,6 +82,23 @@ function Start({ onReady }: { onReady: (d: Demo) => void }) {
   );
 }
 
+/** The demo becomes their own bot: a phone, a Google account, and it's open. */
+function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clientId: string }) {
+  const [phone, setPhone] = useState("");
+  const ok = /^(?:\+?972|0)\d{8,9}$/.test(phone.replace(/[\s-]/g, ""));
+  return (
+    <>
+      <h2 className="text-2xl font-black mb-2">אני רוצה את הבוט הזה</h2>
+      <p className="mb-5 text-white/85">הוא נפתח לכם מיד, עם כל מה שלמד. אחר כך מחברים לאתר ולוואטסאפ. {PRICE} לחודש, ואין חיוב אוטומטי: נדבר איתכם לפני כל תשלום.</p>
+      <label htmlFor="phone" className="block mb-2 font-semibold">הטלפון שלכם</label>
+      <input id="phone" type="tel" dir="ltr" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-123-4567" className="w-full h-12 px-4 mb-4 rounded-xl bg-white text-slate-900 placeholder:text-slate-500 outline-none focus:ring-4 focus:ring-emerald-400/60" />
+      {ok ? <SignIn dark clientId={clientId} body={{ demoId: demo.id, editKey, phone }} link={`${window.location.origin}/d/${demo.id}#k=${editKey}`} /> : <p className="min-h-11 flex items-center text-white/85">כתבו טלפון, ואז נכנסים עם Google.</p>}
+      <p className="mt-6 mb-3 font-semibold">רוצים לשאול קודם?</p>
+    </>
+  );
+}
+
+const PRICE = "₪400";
 const CALM = [
   "הבוט עונה רק למי שכתב לכם. הוא לא פונה לאף אחד ביוזמתו.",
   "החיבור נעשה בדף הרשמי של Meta.",
@@ -93,6 +111,7 @@ function DemoPage({ demo: first }: { demo: Demo }) {
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(!first.learned);
   const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState<{ open: boolean; googleClientId: string } | null>(null);
   const started = useRef(false);
   const editKey = store.get(keyOf(demo.id));
   const link = `${window.location.origin}/d/${demo.id}`;
@@ -116,6 +135,9 @@ function DemoPage({ demo: first }: { demo: Demo }) {
       setReading(false);
     }
   };
+  useEffect(() => {
+    if (editKey) api<{ open: boolean; googleClientId: string }>("/api/my-bot/open").then(setOpen).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!first.learned && !started.current) {
       started.current = true;
@@ -168,7 +190,7 @@ function DemoPage({ demo: first }: { demo: Demo }) {
               teach={editKey ? (body) => api(`${DEMO}/${demo.id}/extra`, { ...body, editKey }) : undefined}
             />
             <section className={`p-6 rounded-3xl text-white ${DARK}`}>
-              <h2 className="text-2xl font-black mb-5">רוצים אותו אצלכם בעסק?</h2>
+              {open?.open && editKey ? <Claim demo={demo} editKey={editKey} clientId={open.googleClientId} /> : <h2 className="text-2xl font-black mb-5">רוצים אותו אצלכם בעסק?</h2>}
               <WhatsAppButton text={`היי, ניסיתי את הבוט של ${demo.businessName} ואשמח להמשיך: ${link}`} />
               <a href={officePhone.href} className="mt-3 min-h-12 px-4 rounded-xl font-bold flex items-center justify-center gap-2 border border-white/30 hover:bg-white/10">
                 <Phone size={18} aria-hidden /> <span dir="ltr">{officePhone.text}</span>
@@ -195,6 +217,12 @@ export default function DemoApp() {
     robots.name = "robots";
     robots.content = "noindex";
     document.head.appendChild(robots);
+    // the maker's own link, opened in another browser: it carries the key, which stays here and leaves the address
+    const key = window.location.hash.match(/^#k=([\w-]{24})$/)?.[1];
+    if (id && key) {
+      store.set(keyOf(id), key);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
     if (id) api<{ demo: Demo }>(`${DEMO}/${id}`).then((r) => setDemo(r.demo)).catch((e) => setError(e.message));
   }, []);
   useEffect(() => {

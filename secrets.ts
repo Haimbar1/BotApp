@@ -43,6 +43,9 @@ export async function vaultSecrets(tenant: string | number | undefined | null): 
   }
 }
 
+/** The next read asks the portal again (a number was just connected there). */
+export const forgetVault = (tenant: string | number) => void cache.delete(String(Number(tenant)));
+
 // The portal businesses this e-mail can open BotApp in (portal's /api/sso/tenants, signed with
 // SSO_SHARED_SECRET), lowest id first. Lets a direct Google sign-in land in the person's business
 // like a sign-in through the portal does. null = the portal couldn't be asked; [] = not a portal user.

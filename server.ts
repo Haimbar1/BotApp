@@ -25,7 +25,7 @@ import {
   lookupBotIdByPhone,
   toIntlDigits,
 } from "./storage.js";
-import { tenantSecret, vaultSecrets, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
+import { tenantSecret, vaultSecrets, forgetVault, saveToVault, isSharedDemoNumber, effectiveWhatsappConfig, whatsappVaultValues, agentsForPortalNumber, pickNumberAgent, portalBusinessesFor, portalDeniesBotApp, ORIGINAL_TENANT } from "./secrets.js";
 import { withSiteFrames, forgetSiteFrames, siteFramesCount, siteFramesTopic, agentImagesWithFrames, withFramesTopic } from "./siteFrames.js";
 import { branchCard, branchCardUrl, seedBranchCard, examSeedRefused } from "./branchCard.js";
 import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween, voicePrompt, voicePromptTemplate, voiceFirstMessage, voiceHoursSection, voiceTool, networkSection, matchBranch, VOICE_SPEECH_SECTION, VOICE_PURPOSES, normalizeIsraeliPhone, type Channel, type CrmCaller, type VoicePurpose, type Network } from "./botEngine.js";
@@ -33,6 +33,7 @@ import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribe
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, instagramEventKinds, instagramInbox, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
 import { registerDemoRoutes } from "./demo.js";
+import { myBotWhatsApp, registerMyBotRoutes, type MyBotDeps } from "./myBot.js";
 import { fetchPublic } from "./publicFetch.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
@@ -1017,7 +1018,7 @@ export async function createApp() {
     // Check if the caller is authenticated to see full allowed emails and passcodes
     const authHeader = req.headers.authorization;
     const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.substring(7) : "";
-    const isAuthed = token ? !!getSession(token) : false;
+    const isAuthed = token ? isSuper(getSession(token)) : false; // the other people's e-mails are not for every customer
 
     const finalClientId = currentSettings.googleClientId || defaultSettings.googleClientId;
     console.log(`[SERVER /api/settings] Returning googleClientId: "${finalClientId ? finalClientId.substring(0, 20) + '...' : 'NULL'}" (isAuthed: ${isAuthed})`);
@@ -4106,6 +4107,36 @@ export async function createApp() {
     }
   });
 
+  // The bots customers open by themselves (myBot.ts; Haim, 2027-01-02). Their AI: the business's own key, else
+  // SmartEsek's - the exception Haim decided on, and only for the businesses in that table.
+  const myBotDeps: MyBotDeps = {
+    ai: async (tenant) => {
+      const client = (await tenantSecret("GEMINI_API_KEY", tenant)) ? await geminiFor(tenant) : await geminiFor("3");
+      return client && ((params: any) => generateWithFallback(client, params));
+    },
+    googleClientId: () => readSettings().googleClientId || defaultSettings.googleClientId,
+    session: (req) => getSession(String(req.headers.authorization || "").replace(/^Bearer /, "")),
+    isSuper,
+    vault: vaultSecrets,
+    forgetVault,
+    // a lead in SmartEsek's own CRM, and an alert to its staff
+    onNew: async (b) => {
+      const what = `פתח/ה לבד בוט לעסק "${b.data.businessName}" (${b.data.site}) ומחכה לשיחת היכרות.`;
+      const crm = crmForTenant("3");
+      const inCrm = async () => {
+        if (!crm) return;
+        await crm({ action: "ensure_lead", create_only: true, via: "web", phone: b.phone, name: b.data.ownerName || b.data.businessName, source: "בוט מההדגמה", note: what });
+        await crm({ action: "note", via: "web", phone: b.phone, title: "לקוח חדש של הבוט", text: what, important: true });
+      };
+      const done = await Promise.allSettled([
+        inCrm(),
+        reportWebChat({ tenantId: "3" }, `my-bot-${b.botId}`, b.data.ownerName || b.data.businessName, "outgoing", `לקוח חדש של הבוט: ${what}`, `לקוח חדש של הבוט: ${what}`, undefined, { phone: b.phone }),
+      ]);
+      for (const d of done) if (d.status === "rejected") console.error("[MY-BOT] a new customer's alert failed:", d.reason?.message || d.reason);
+    },
+  };
+  const myBots = myBotWhatsApp(myBotDeps);
+
   app.post("/api/webhooks/whatsapp", async (req: any, res: any) => {
     // the answer must be out well before Vercel's 60s cut-off (vercel.json maxDuration)
     const deadline = Date.now() + 40000;
@@ -4113,7 +4144,17 @@ export async function createApp() {
     const payload = metaPayload(raw);
     const { phoneNumberId, displayPhone } = payloadNumber(payload);
     const messages = incomingMessages(payload);
+    const selfMade = async (everywhere: boolean) => {
+      const b = await myBots.byNumber(phoneNumberId, everywhere).catch((e) => (console.error("[MY-BOT] finding the number failed:", e?.message), null));
+      if (!b) return false;
+      await myBots.handle(b, payload, deadline).catch((e) => console.error("[MY-BOT] webhook failed:", e?.message || e));
+      res.status(200).send("ok");
+      return true;
+    };
+    // its own bot, whole and alone: no other system gets these messages
+    if (await selfMade(false)) return;
     const { agent, brain, lookupError, stopped } = await whatsappRoute(phoneNumberId, toIntlDigits(displayPhone));
+    if (!agent && messages.length && (await selfMade(true))) return;
     if (messages.length && agent) console.log(`[WA] message(s) to ${phoneNumberId}: bot ${agent.id} (${agent.status || "no status"})${stopped ? " — stopped" : ""}`);
 
     // proof for the bot's screen that this number's messages arrive here (not waited for)
@@ -5694,6 +5735,8 @@ export async function createApp() {
       return client && ((params: any) => generateWithFallback(client, params));
     },
   });
+
+  registerMyBotRoutes(app, myBotDeps);
 
   app.post("/api/ai/explore-website", requireAuth, async (req: any, res: any) => {
     const startedAt = Date.now();

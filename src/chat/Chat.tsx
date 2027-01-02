@@ -9,14 +9,15 @@ import { FOCUS, PRIMARY, api, store } from "./ui";
 export interface ChatBot { businessName: string; welcome: string; suggestions: string[] }
 interface Msg { from: "customer" | "bot"; text: string; file?: string; failed?: boolean }
 const MAX_SECONDS = 60;
-const newSession = () => `s-${crypto.randomUUID()}`;
+// "t-" = the owner trying it out: kept apart from the customers' conversations
+const newSession = (test?: boolean) => `${test ? "t" : "s"}-${crypto.randomUUID()}`;
 
 export const LOOKS = {
   whatsapp: { header: "bg-[#075E54]", page: "bg-[#ECE5DD]", mine: "bg-[#DCF8C6] text-slate-900" },
   site: { header: "bg-[hsl(230,80%,50%)]", page: "bg-slate-100", mine: "bg-[hsl(230,80%,55%)] text-white" },
 } as const;
 
-export default function Chat({ base, bot, look, note, keep, left: startLeft, limitNote, onClose, className = "" }: {
+export default function Chat({ base, bot, look, note, keep, left: startLeft, limitNote, onClose, test, className = "" }: {
   /** the bot's address on the server; /chat, /voice and /file are under it */
   base: string;
   bot: ChatBot;
@@ -27,6 +28,7 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
   left?: number;
   limitNote?: string;
   onClose?: () => void;
+  test?: boolean;
   className?: string;
 }) {
   const kept = useRef<{ session: string; messages: Msg[]; at: number } | null>(null);
@@ -37,7 +39,7 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
     } catch {
       /* unreadable = a new conversation */
     }
-    kept.current ||= { session: newSession(), messages: [], at: Date.now() };
+    kept.current ||= { session: newSession(test), messages: [], at: Date.now() };
   }
   const { session } = kept.current;
   const [messages, setMessages] = useState<Msg[]>(kept.current.messages);

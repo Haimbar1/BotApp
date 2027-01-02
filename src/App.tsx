@@ -2536,6 +2536,14 @@ export default function App() {
       setApiLogs(prev => [...prev, newLog]);
     };
 
+    // someone whose business is a bot they opened by themselves: their page is /my (myBot.ts)
+    const goToMyBot = async (token: string, user: any) => {
+      if (!user?.tenantId || user.isSuperAdmin) return false;
+      const own = await fetch("/api/my-bot/me", { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (own?.bot?.tenantId !== String(user.tenantId)) return false;
+      window.location.replace("/my");
+      return true;
+    };
     const initApp = async () => {
       try {
         // 0. Single Sign-On from the unified Portal: a ?sso_token=... means the portal
@@ -2556,6 +2564,7 @@ export default function App() {
             const ssoData = await ssoRes.json();
             if (ssoRes.ok && ssoData.success && ssoData.token) {
               localStorage.setItem("cyber_session_token", ssoData.token);
+              if (await goToMyBot(ssoData.token, ssoData.user)) return;
               setSessionToken(ssoData.token);
               setSessionUser(ssoData.user);
               setIsAuthenticated(true);
@@ -2605,6 +2614,7 @@ export default function App() {
           if (sessRes.ok) {
             const sessData = await sessRes.json();
             if (sessData.success && sessData.user) {
+              if (await goToMyBot(existingToken, sessData.user)) return;
               setSessionToken(existingToken);
               setSessionUser(sessData.user);
               setIsAuthenticated(true);

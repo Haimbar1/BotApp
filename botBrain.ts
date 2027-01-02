@@ -69,7 +69,7 @@ export async function learnFirst(generate: Generate, site: string, read: ReadPag
     `לפניך טקסט שנסרק מאתר של עסק (${host}). ${DATA_ONLY}
 החזר JSON:
 - businessName: שם העסק כפי שהוא מופיע באתר
-- welcome: הודעת פתיחה קצרה וחמה של הבוט ללקוח, עד 2 משפטים
+- welcome: הודעת פתיחה קצרה של הבוט ללקוח: שלום, שם העסק, ובמה אפשר לעזור. עד 2 משפטים, עברית פשוטה ונכונה, בלי סלנג ובלי התלהבות
 ${SUMMARY_ASK}
 
 <website>

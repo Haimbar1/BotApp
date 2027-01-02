@@ -10,7 +10,7 @@ unless asked.
 
 ## Whose Gemini key pays
 
-**The Gemini key is never shared between businesses** (Haim, 2026-12-27 — a branch with no key was billed to SmartEsek): `GEMINI_API_KEY` in Vercel is only a fallback for SmartEsek's own business (portal 3); every other business, the optics included, uses its own key from the portal or has no AI. Always read it with `tenantSecret` (`secrets.ts`), never `process.env`. Same rule in the CRM and WhastAppSystem.
+**The Gemini key is never shared between businesses** (two exceptions, both Haim's: the demo page and the bots customers open by themselves, below) (Haim, 2026-12-27 — a branch with no key was billed to SmartEsek): `GEMINI_API_KEY` in Vercel is only a fallback for SmartEsek's own business (portal 3); every other business, the optics included, uses its own key from the portal or has no AI. Always read it with `tenantSecret` (`secrets.ts`), never `process.env`. Same rule in the CRM and WhastAppSystem.
 
 ## A hosted demo page for every prospect (Haim, 2027-01-02)
 
@@ -33,6 +33,22 @@ and 50 in all per day (`DEMO_DAILY_LIMIT`), 60 messages a demo, 30 days.
   architect's plan for a quote; `chatFiles.ts`, in parts because of Vercel's 4.5 MB). The bot never works out a price from a plan.
 - `publicFetch.ts`: the scraper reads only public addresses, redirects included.
 - Talking to us = a green "כתבו לנו בוואטסאפ" button with WhatsApp's logo (`WhatsAppButton`), not a speech bubble (it looked like e-mail).
+
+## A demo becomes the customer's own bot, at once (Haim, 2027-01-02)
+
+"אני רוצה את הבוט הזה" on the demo page: a phone + Google sign-in → the portal opens a business (`/api/sso/bot-customer`) → their page,
+`/my` (`src/my/MyApp.tsx`; server side `myBot.ts`, test `npx tsx --test myBot.test.ts`): a test chat, the line of code for their site
+(`public/bot-chat.js` → an iframe of `/w/<id>`), WhatsApp (the portal's Embedded Signup, coexistence), what it learned, the
+conversations, and who waits for a person. Haim's decisions: no approval from us, and **their AI always runs on SmartEsek's key**
+(own key in the portal wins); ₪400 a month, charged by us by hand - nothing stops or charges by itself.
+- These bots live in the table `botapp_selfserve`, **not** in the agents' list (one document the screen saves whole). Only whoever is in that
+  table gets SmartEsek's key. They answer with `botBrain.ts`, not `botEngine.ts` (the optics' engine): no calendar, no Facebook.
+- Their WhatsApp: the first thing in `/api/webhooks/whatsapp` (`myBots.byNumber` - the portal's vault decides, `phone_number_id` in the table
+  is only where to look first). Nothing of theirs goes to n8n, WhastAppSystem or the CRM. The ready questions come as a list under
+  every answer. A message typed on the phone (`message_echoes`, when Meta sends them) keeps the bot quiet there for an hour.
+- We get a lead + note in SmartEsek's CRM and a staff alert for each new one (`onNew`), and see them all at `/my` (super admin; `?bot=<id>` opens one).
+- Limits in `MY_LIMITS`: 30 new bots a day, 300 messages a day each (`MY_BOT_DAILY_LIMIT`). The owner gets no push when someone waits - only `/my`.
+- The button shows only when the portal answers that endpoint (`/api/my-bot/open`).
 
 ## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)
 

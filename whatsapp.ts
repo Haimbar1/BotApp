@@ -123,7 +123,7 @@ export const needsNoAnswer = (m: IncomingWa) => ["reaction", "sticker", "unsuppo
 
 // ---------- voice notes ----------
 
-async function downloadMedia(mediaId: string, token: string): Promise<{ data: Buffer; mimeType: string }> {
+export async function downloadMedia(mediaId: string, token: string): Promise<{ data: Buffer; mimeType: string }> {
   const meta = await fetch(`${GRAPH}/${encodeURIComponent(mediaId)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
   const info: any = await meta.json().catch(() => ({}));
   if (!meta.ok || !info?.url) throw new Error(info?.error?.message || `media ${meta.status}`);
