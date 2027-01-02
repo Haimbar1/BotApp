@@ -2,8 +2,8 @@
 // they talk to it on a page of ours (/d/<id>) in a WhatsApp / website look. Nothing is installed and no
 // phone number is connected. A demo is not an agent: it never appears in the system and answers nowhere else.
 //
-// The AI of a demo runs on SmartEsek's own key (the visitor has no business, so no key, yet), only when
-// DEMO_ENABLED=1 is set. Everything here is capped: demos per visitor and per day, messages per demo, the length of each message, 30 days.
+// The AI of a demo runs on SmartEsek's own key (the visitor has no business, so no key, yet) -
+// Haim's decision, 2027-01-02. DEMO_ENABLED=0 turns demos off. Everything here is capped: demos per visitor and per day, messages per demo, the length of each message, 30 days.
 import crypto from "crypto";
 import dns from "dns/promises";
 import net from "net";

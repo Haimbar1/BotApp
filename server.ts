@@ -5684,12 +5684,12 @@ export async function createApp() {
   };
 
   // The hosted demo page of a visitor's business (/start, /d/<id>) — demo.ts. Its AI runs on the key of
-  // SmartEsek's own business (portal 3), capped there, and only once DEMO_ENABLED=1 is set: until then
-  // the page says to write to us.
+  // SmartEsek's own business (portal 3; Haim, 2027-01-02), capped there. DEMO_ENABLED=0 turns demos off
+  // (the page then says to write to us); nothing has to be set for them to work.
   registerDemoRoutes(app, {
     scrape: scrapeWebsite,
     ai: async () => {
-      if (process.env.DEMO_ENABLED !== "1") return null;
+      if (process.env.DEMO_ENABLED === "0") return null;
       const client = await geminiFor("3");
       return client && ((params: any) => generateWithFallback(client, params));
     },

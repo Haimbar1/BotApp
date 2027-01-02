@@ -18,8 +18,9 @@ Prospects are afraid to connect their WhatsApp, so they try the bot on a page of
 smartesek.com/bots → `/start?site=…` → `/d/<id>` (`src/demo/DemoApp.tsx`, loaded instead of App.tsx by `src/main.tsx`;
 server side `demo.ts`, table `botapp_demos`, test `npx tsx --test demo.test.ts`). A demo is not an agent: it isn't in the
 agent list, has no phone number, books and sends nothing. The link can be shared; only the browser that made it can
-teach it more (`editKey`). Its AI runs on the key of SmartEsek's own business (`geminiFor("3")`), **only when
-`DEMO_ENABLED=1` is set in Vercel** (off = the page says to write to us), capped in `DEMO_LIMITS`: 5 demos a visitor
+teach it more (`editKey`). Its AI runs on the key of SmartEsek's own business (`geminiFor("3")`: the portal's
+key, else Vercel's) - Haim's decision, the one exception to "Whose Gemini key pays" above; nothing to set up, `DEMO_ENABLED=0` turns
+it off (the page then says to write to us). Capped in `DEMO_LIMITS`: 5 demos a visitor
 and 50 in all per day (`DEMO_DAILY_LIMIT`), 40 messages a demo, 30 days. `fetchPublic` = the scraper reads only public
 addresses, redirects included. Not done yet: turning a demo into a real bot, and the portal's Embedded Signup after it.
 
