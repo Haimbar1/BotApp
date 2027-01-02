@@ -58,7 +58,7 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
 
   useEffect(() => {
     if (keep && messages.length) store.set(keep, JSON.stringify({ session, messages: messages.slice(-40), at: Date.now() }));
-    // the customer's last message goes to the top, so the answer is read from its start and the questions are under it
+    // the customer's last message goes to the top, so the answer is read from its start
     const mine = box.current?.querySelectorAll<HTMLElement>("[data-mine]");
     const last = mine?.[mine.length - 1];
     if (last) box.current?.scrollTo({ top: last.offsetTop - 12, behavior: "smooth" });
@@ -124,7 +124,6 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
 
   const bubble = "max-w-[86%] px-4 py-2.5 rounded-2xl leading-relaxed whitespace-pre-wrap break-words shadow-sm";
   const round = `w-11 h-11 shrink-0 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-default ${FOCUS}`;
-  const asked = messages.length > 0;
   return (
     <section aria-label="שיחה עם הבוט" dir="rtl" className={`flex flex-col overflow-hidden bg-white ${className}`}>
       <div className={`flex items-center gap-3 px-4 py-3 text-white ${l.header}`}>
@@ -135,7 +134,7 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
         </div>
         {onClose && <button type="button" aria-label="סגירת הצ'אט" onClick={onClose} className={`${round} hover:bg-white/15`}><X size={22} aria-hidden /></button>}
       </div>
-      <div ref={box} aria-live="polite" className={`relative flex-1 overflow-y-auto flex flex-col gap-3 p-4 ${l.page}`}>
+      <div ref={box} aria-live="polite" className={`quiet-scroll relative flex-1 overflow-y-auto flex flex-col gap-3 p-4 ${l.page}`}>
         <p className={`${bubble} self-end rounded-tl-md bg-white text-slate-900`}>{bot.welcome}</p>
         {messages.map((m, i) => (
           <div key={i} {...(m.from === "customer" ? { "data-mine": "" } : {})} className={`${bubble} ${m.from === "customer" ? `self-start rounded-tr-md ${l.mine}` : `self-end rounded-tl-md ${m.failed ? "bg-red-50 text-red-800" : "bg-white text-slate-900"}`}`}>
@@ -144,21 +143,27 @@ export default function Chat({ base, bot, look, note, keep, left: startLeft, lim
           </div>
         ))}
         {busy && <p className="self-end px-4 py-2.5 rounded-2xl bg-white text-slate-600 shadow-sm flex items-center gap-2"><Loader2 size={16} className="animate-spin" aria-hidden /> {busy}</p>}
-        {!busy && !over && bot.suggestions.length > 0 && messages.at(-1)?.from !== "customer" && (
-          <div className="flex flex-col items-start gap-2 pt-1">
-            <p className="text-sm font-semibold text-slate-700">{asked ? "מה עוד תרצו לדעת?" : "אפשר להתחיל מכאן:"}</p>
-            {bot.suggestions.map((s) => (
-              <button
-                key={s} type="button" onClick={() => send(s, null)}
-                className={`px-4 py-2 rounded-2xl bg-white border border-slate-300 text-right text-slate-900 font-medium hover:border-[hsl(230,80%,55%)] cursor-pointer ${FOCUS}`}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
       <div className="border-t border-slate-200 p-3">
+        {!over && !recording && bot.suggestions.length > 0 && (
+          // always here, in two small rows; more than fits is reached by scrolling sideways
+          <div role="group" aria-label="שאלות מוכנות" className="quiet-scroll -mx-3 -mt-1 mb-2 px-3 pt-1 pb-1.5 overflow-x-auto">
+            <div className="w-max space-y-1.5">
+              {[0, 1].map((row) => (
+                <div key={row} className="flex gap-1.5">
+                  {bot.suggestions.filter((_, i) => i % 2 === row).map((s) => (
+                    <button
+                      key={s} type="button" disabled={!!busy} onClick={() => send(s, null)}
+                      className={`h-8 px-3 rounded-lg bg-slate-100 text-[13px] whitespace-nowrap text-slate-800 hover:bg-slate-200 cursor-pointer disabled:opacity-50 disabled:cursor-default ${FOCUS}`}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {problem && <p role="alert" className="mb-2 text-sm font-semibold text-red-700">{problem}</p>}
         {file && !recording && (
           <p className="mb-2 flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 text-slate-900 text-sm font-semibold">

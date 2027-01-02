@@ -28,8 +28,8 @@ and 50 in all per day (`DEMO_DAILY_LIMIT`), 60 messages a demo, 30 days.
   calls `/learn` (`learnDeep` in `botBrain.ts`, up to 45 pages, everything written down by topic) while the visitor already talks.
   The page shows a summary, "לראות את כל מה שלמד" shows all of it, and `missing` = what customers ask and the site doesn't say.
   A question gets the topics + the pieces of the pages that bear on it (`relevantText`), never the whole site (cost).
-- **The chat window** (`src/chat/Chat.tsx`, server `chatRoutes.ts`) is one for the demo and the real bots: after every answer the ready
-  questions come back, a question can be recorded (WAV made in the browser → `/voice` → text), and a PDF / picture sent (an
+- **The chat window** (`src/chat/Chat.tsx`, server `chatRoutes.ts`) is one for the demo and the real bots: the ready questions are always
+  there, in two small rows above the box (Haim: not big buttons one under the other), a question can be recorded (WAV made in the browser → `/voice` → text), and a PDF / picture sent (an
   architect's plan for a quote; `chatFiles.ts`, in parts because of Vercel's 4.5 MB). The bot never works out a price from a plan.
 - `publicFetch.ts`: the scraper reads only public addresses, redirects included.
 - Talking to us = a green "כתבו לנו בוואטסאפ" button with WhatsApp's logo (`WhatsAppButton`), not a speech bubble (it looked like e-mail).

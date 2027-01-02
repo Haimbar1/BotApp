@@ -705,4 +705,7 @@
   color: #ffffff !important;
 }
 
-
+/* the chat window: a quiet grey scrollbar, not the system's blue one */
+.quiet-scroll { scrollbar-color: #cbd5e1 transparent !important; }
+.quiet-scroll::-webkit-scrollbar-track { background: transparent !important; }
+.quiet-scroll::-webkit-scrollbar-thumb { background: #cbd5e1 !important; border: 0 !important; }
