@@ -32,7 +32,8 @@ import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween,
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, instagramEventKinds, instagramInbox, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
-import { registerDemoRoutes, fetchPublic } from "./demo.js";
+import { registerDemoRoutes } from "./demo.js";
+import { fetchPublic } from "./publicFetch.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
 // Builds the Express app (all /api routes). Used two ways: locally / on a normal server it is
@@ -5687,7 +5688,6 @@ export async function createApp() {
   // SmartEsek's own business (portal 3; Haim, 2027-01-02), capped there. DEMO_ENABLED=0 turns demos off
   // (the page then says to write to us); nothing has to be set for them to work.
   registerDemoRoutes(app, {
-    scrape: scrapeWebsite,
     ai: async () => {
       if (process.env.DEMO_ENABLED === "0") return null;
       const client = await geminiFor("3");
