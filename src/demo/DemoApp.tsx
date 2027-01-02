@@ -89,7 +89,8 @@ function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clien
   return (
     <>
       <h2 className="text-2xl font-black mb-2">אני רוצה את הבוט הזה</h2>
-      <p className="mb-5 text-white/85">הוא נפתח לכם מיד, עם כל מה שלמד. אחר כך מחברים לאתר ולוואטסאפ. {PRICE} לחודש, ואין חיוב אוטומטי: נדבר איתכם לפני כל תשלום.</p>
+      <p className="mb-3 text-white/85">הוא נפתח לכם מיד, עם כל מה שלמד. תקבלו דף עם הבוט שאפשר לשלוח ללקוחות, וקוד לשתילה באתר שלכם. וואטסאפ מחברים כשרוצים.</p>
+      <p className="mb-5 font-bold text-emerald-300">החודש הראשון חינם, בלי כרטיס אשראי. קודם מנסים.</p>
       <label htmlFor="phone" className="block mb-2 font-semibold">הטלפון שלכם</label>
       <input id="phone" type="tel" dir="ltr" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-123-4567" className="w-full h-12 px-4 mb-4 rounded-xl bg-white text-slate-900 placeholder:text-slate-500 outline-none focus:ring-4 focus:ring-emerald-400/60" />
       {ok ? <SignIn dark clientId={clientId} body={{ demoId: demo.id, editKey, phone }} link={`${window.location.origin}/d/${demo.id}#k=${editKey}`} /> : <p className="min-h-11 flex items-center text-white/85">כתבו טלפון, ואז נכנסים עם Google.</p>}
@@ -132,7 +133,6 @@ function ForCustomer({ demo, ready }: { demo: Demo; ready: boolean }) {
   );
 }
 
-const PRICE = "₪400";
 const CALM = [
   "הבוט עונה רק למי שכתב לכם. הוא לא פונה לאף אחד ביוזמתו.",
   "החיבור נעשה בדף הרשמי של Meta.",

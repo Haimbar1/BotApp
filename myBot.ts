@@ -175,6 +175,12 @@ async function googleAccount(credential: string, clientId: string): Promise<{ em
   return { email: String(g.email).toLowerCase().trim(), name: short(g.name, 60) };
 }
 
+/** The first month is free (Haim, 2027-01-02); then we send a bill by hand. */
+const freeUntil = (b: MyBot) => {
+  const d = new Date(b.createdAt);
+  d.setMonth(d.getMonth() + 1);
+  return d.toISOString();
+};
 const owner = (b: MyBot) => `bot:${b.botId}`;
 const agentId = (b: MyBot) => `my_${b.botId}`;
 const message = (role: "user" | "bot", text: string, extra: object = {}): ConvMessage & { human?: boolean } => ({ id: crypto.randomUUID(), role, text, at: new Date().toISOString(), ...extra });
@@ -336,7 +342,7 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     await setNumber(b, number);
     const d = b.data;
     return {
-      id: b.botId, tenantId: b.tenantId, site: d.site, ...knowledgeView(d), extra: d.extra, web: d.web, whatsapp: d.whatsapp,
+      id: b.botId, tenantId: b.tenantId, site: d.site, ...knowledgeView(d), extra: d.extra, web: d.web, whatsapp: d.whatsapp, freeUntil: freeUntil(b),
       connected: number ? { phone: v.META_WA_DISPLAY_PHONE || "", lastAt: d.waAt || "", error: d.waError || "" } : null,
     };
   }
@@ -496,7 +502,7 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     if (!isUs(req)) return res.status(403).json({ error: "אין הרשאה." });
     const bots = await all();
     const taken = new Set(bots.map((b) => b.data.demoId));
-    res.json({ demos: (await recentDemos()).filter((d) => !taken.has(d.id)), bots: bots.map((b) => ({ id: b.botId, tenantId: b.tenantId, businessName: b.data.businessName, site: b.data.site, ownerName: b.data.ownerName, phone: b.phone, createdAt: b.createdAt, whatsapp: !!b.number })) });
+    res.json({ demos: (await recentDemos()).filter((d) => !taken.has(d.id)), bots: bots.map((b) => ({ id: b.botId, tenantId: b.tenantId, businessName: b.data.businessName, site: b.data.site, ownerName: b.data.ownerName, phone: b.phone, createdAt: b.createdAt, freeUntil: freeUntil(b), whatsapp: !!b.number })) });
   }));
 
   // ---- The chat on the customer's own site (/w/<id>), and the owner's test chat (sessions that start with "t-") ----

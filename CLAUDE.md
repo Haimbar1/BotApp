@@ -37,10 +37,12 @@ and 50 in all per day (`DEMO_DAILY_LIMIT`), 60 messages a demo, 30 days.
 ## A demo becomes the customer's own bot, at once (Haim, 2027-01-02)
 
 "אני רוצה את הבוט הזה" on the demo page: a phone + Google sign-in → the portal opens a business (`/api/sso/bot-customer`) → their page,
-`/my` (`src/my/MyApp.tsx`; server side `myBot.ts`, test `npx tsx --test myBot.test.ts`): a test chat, the line of code for their site
+`/my` (`src/my/MyApp.tsx`; server side `myBot.ts`, test `npx tsx --test myBot.test.ts`): a test chat, the page of the bot
+to send to people (`/w/<id>` opened by itself), the line of code for their site
 (`public/bot-chat.js` → an iframe of `/w/<id>`), WhatsApp (the portal's Embedded Signup, coexistence), what it learned, the
 conversations, and who waits for a person. Haim's decisions: no approval from us, and **their AI always runs on SmartEsek's key**
-(own key in the portal wins); ₪400 a month, charged by us by hand - nothing stops or charges by itself.
+(own key in the portal wins); the first month is free and then
+we send a bill by hand (Haim: no price in the "אני רוצה את הבוט הזה" box, it scares) - nothing stops or charges by itself; `/my` shows the date.
 - These bots live in the table `botapp_selfserve`, **not** in the agents' list (one document the screen saves whole). Only whoever is in that
   table gets SmartEsek's key. They answer with `botBrain.ts`, not `botEngine.ts` (the optics' engine): no calendar, no Facebook.
 - Their WhatsApp: the first thing in `/api/webhooks/whatsapp` (`myBots.byNumber` - the portal's vault decides, `phone_number_id` in the table

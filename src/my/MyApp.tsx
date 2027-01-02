@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, Code2, Download, Globe, Inbox, Loader2, Phone, UserRound } from "lucide-react";
+import { Bot, Check, ChevronDown, Download, Globe, Inbox, Loader2, Phone, UserRound } from "lucide-react";
 import Chat from "../chat/Chat";
 import Learned, { type Lesson } from "../chat/Learned";
 import { DARK, FOCUS, PRIMARY, WA_GREEN, WhatsAppButton, WhatsAppIcon, api, store } from "../chat/ui";
@@ -9,10 +9,10 @@ import SignIn, { CopyButton, MY_SESSION } from "./SignIn";
 // Server side: myBot.ts. We (the system's admins) see the list of them all, and open one with ?bot=<id>.
 
 interface MyBot extends Lesson {
-  id: string; site: string; businessName: string; welcome: string; suggestions: string[]; extra: string; web: boolean; whatsapp: boolean;
+  id: string; site: string; businessName: string; welcome: string; suggestions: string[]; extra: string; web: boolean; whatsapp: boolean; freeUntil: string;
   connected: { phone: string; lastAt: string; error: string } | null;
 }
-interface Row { id: string; businessName: string; site: string; ownerName: string; phone: string; createdAt: string; whatsapp: boolean }
+interface Row { id: string; businessName: string; site: string; ownerName: string; phone: string; createdAt: string; freeUntil: string; whatsapp: boolean }
 interface DemoRow { id: string; businessName: string; site: string; used: number; createdAt: string }
 interface Box {
   waiting: { id: string; sessionId: string; channel: string; phone: string; name: string; text: string; at: string }[];
@@ -25,6 +25,7 @@ const token = () => (!asBot && store.get(MY_SESSION)) || store.get("cyber_sessio
 const call = <T,>(path: string, body?: unknown) => api<T>(`/api/my-bot/${path}${suffix}`, body, token());
 
 const when = (iso: string) => new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+const day = (iso: string) => new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "long" }).format(new Date(iso));
 const local = (phone: string) => phone.replace(/\D/g, "").replace(/^972/, "0");
 const WHERE: Record<string, string> = { web: "באתר", whatsapp: "בוואטסאפ" };
 
@@ -98,18 +99,30 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
     }
   };
 
+  const page = `${window.location.origin}/w/${bot.id}`;
+  const webPage = bot.web && (
+      <Card title="הדף של הבוט שלכם" icon={<Bot size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />}>
+        <p className="mb-3 text-slate-700">דף מוכן עם הבוט, בלי להתקין כלום. אפשר לשלוח את הקישור ללקוחות, או לשים אותו בפייסבוק ובאינסטגרם.</p>
+        <p dir="ltr" className="p-3 rounded-xl bg-slate-100 font-semibold break-all">{page.replace("https://", "")}</p>
+        <div className="flex flex-wrap gap-3 mt-4">
+          <a href={page} target="_blank" rel="noopener noreferrer" className={`h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>פתיחת הדף</a>
+          <CopyButton text={page} label="העתקת הקישור" className="border border-slate-300" />
+        </div>
+      </Card>
+  );
   const site = (
-      <Card title="באתר שלכם" icon={<Globe size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />} aside={<Switch on={bot.web} label="הבוט באתר" change={(web) => save({ web })} />}>
+      <Card title="קוד לאתר שלכם" icon={<Globe size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />} aside={<Switch on={bot.web} label="הבוט באתר" change={(web) => save({ web })} />}>
         <p className="mb-3 text-slate-700">מדביקים את השורה הזאת באתר, לפני <code dir="ltr">&lt;/body&gt;</code>. אפשר לשלוח אותה למי שמטפל לכם באתר.</p>
         <pre dir="ltr" tabIndex={0} className={`p-4 rounded-xl bg-slate-900 text-slate-50 text-sm whitespace-pre-wrap break-all ${FOCUS}`}>{code}</pre>
         <div className="flex flex-wrap gap-3 mt-4">
           <CopyButton text={code} label="העתקת הקוד" className={PRIMARY} />
-          <a href={`/w/${bot.id}`} target="_blank" rel="noopener noreferrer" className={`h-11 px-4 rounded-xl border border-slate-300 font-bold flex items-center gap-2 hover:border-[hsl(230,80%,55%)] ${FOCUS}`}><Code2 size={17} aria-hidden /> איך זה נראה</a>
         </div>
       </Card>
   );
   return (
     <div className="space-y-6">
+      {!asBot && webPage}
+      {!asBot && site}
       <Card title="בוואטסאפ" icon={<WhatsAppIcon size={24} className="text-[#0B7A4B]" />} aside={bot.connected && <Switch on={bot.whatsapp} label="הבוט בוואטסאפ" change={(whatsapp) => save({ whatsapp })} />}>
         {bot.connected ? (
           <>
@@ -134,7 +147,8 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
         )}
       </Card>
       {asBot && <Handover bot={bot} />}
-      {site}
+      {asBot && webPage}
+      {asBot && site}
     </div>
   );
 }
@@ -327,7 +341,7 @@ function Mine({ bot: first }: { bot: MyBot }) {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
       <h1 className="text-3xl sm:text-4xl font-black">הבוט של {bot.businessName}</h1>
-      <p className="mt-2 mb-8 text-lg text-slate-700">{bot.connected ? "מחובר לוואטסאפ." : "מוכן. נשאר לחבר אותו לאתר או לוואטסאפ."}</p>
+      <p className="mt-2 mb-8 text-lg text-slate-700">{bot.connected ? "מחובר לוואטסאפ." : "מוכן. אפשר כבר לשלוח ללקוחות את הדף שלו."}{new Date(bot.freeUntil) > new Date() && ` חינם עד ${day(bot.freeUntil)}.`}</p>
       <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-8 lg:gap-12 items-start">
         <div className="min-w-0">
           <div role="group" aria-label="מה להציג" className="grid grid-cols-3 gap-1 p-1 mb-6 rounded-2xl bg-slate-200">
@@ -366,7 +380,7 @@ const Everyone = ({ rows, demos }: { rows: Row[]; demos: DemoRow[] }) => (
           <div className="flex-1 min-w-52">
             <a href={`/my?bot=${r.id}`} className={`text-lg font-black underline underline-offset-4 ${FOCUS}`}>{r.businessName}</a>
             <p className="text-slate-700">{r.ownerName && `${r.ownerName}, `}<bdi>{r.site}</bdi>, נפתח ב-{when(r.createdAt)}</p>
-            <p className="text-slate-700">{r.whatsapp ? "וואטסאפ מחובר" : "וואטסאפ עוד לא מחובר"}</p>
+            <p className="text-slate-700">{r.whatsapp ? "וואטסאפ מחובר" : "וואטסאפ עוד לא מחובר"}. {new Date(r.freeUntil) > new Date() ? `חינם עד ${day(r.freeUntil)}` : `החודש החינמי נגמר ב-${day(r.freeUntil)}`}</p>
           </div>
           <Reply channel="web" phone={r.phone} />
         </li>
