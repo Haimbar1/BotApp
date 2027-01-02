@@ -125,9 +125,13 @@ async function reserve(id: string, visitor: string, expiresAt: string) {
   else memory.set(id, { demo: null, visitor, at: Date.now() });
 }
 
+// Postgres refuses a NUL character, or half of a cut emoji, inside JSON - and real sites have both
+const storable = (v: unknown) =>
+  JSON.stringify(v, (_k, x) => (typeof x === "string" ? x.replace(/\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "") : x));
+
 async function saveDemo(demo: Demo) {
   const pool = await db();
-  if (pool) await pool.query("UPDATE botapp_demos SET data = $2::jsonb WHERE id = $1", [demo.id, JSON.stringify(demo)]);
+  if (pool) await pool.query("UPDATE botapp_demos SET data = $2::jsonb WHERE id = $1", [demo.id, storable(demo)]);
   else memory.get(demo.id)!.demo = demo;
 }
 
@@ -153,6 +157,8 @@ async function countMessage(id: string): Promise<number | null> {
 }
 
 // ---- The AI ----
+// A visitor is waiting: with thinking on, reading a site took 26 seconds
+const NO_THINKING = { thinkingBudget: 0 };
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: NodeJS.Timeout;
   const late = new Promise<T>((_, reject) => {
@@ -244,6 +250,7 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
         model: "gemini-3.5-flash",
         contents: learnPrompt(scraped.url, scraped.scrapedText),
         config: {
+          thinkingConfig: NO_THINKING,
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -315,7 +322,7 @@ export function registerDemoRoutes(app: any, deps: DemoDeps) {
       generate({
         model: "gemini-3.5-flash",
         contents: [...history, { role: "user", parts: [{ text: message }] }],
-        config: { systemInstruction: chatInstruction(demo), maxOutputTokens: 2000 },
+        config: { systemInstruction: chatInstruction(demo), maxOutputTokens: 2000, thinkingConfig: NO_THINKING },
       }),
       30000
     );

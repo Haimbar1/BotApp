@@ -35,7 +35,7 @@ before(async () => {
   const app = express();
   app.use(express.json());
   registerDemoRoutes(app, {
-    scrape: async (url) => ({ ok: true, url, scrapedText: "פרחי גליל. זר גדול 180 שקלים. ".repeat(10) }),
+    scrape: async (url) => ({ ok: true, url, scrapedText: "פרחי גליל\u0000. זר גדול 180 שקלים 🌸. ".repeat(10) + "🌸".slice(0, 1) }),
     ai: async () => (on ? generate : null),
   });
   server = app.listen(Number(process.env.PORT) || 0);
