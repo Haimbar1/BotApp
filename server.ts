@@ -4129,8 +4129,18 @@ export async function createApp() {
         await ownLead({ phone: card.phone, name: known ? "לא ידוע" : card.business, ...leadSource(from) });
       };
       if (returning) await make(((await crm({ action: "customer", phone: card.phone }).catch(() => null)) as any)?.found !== false);
-      const r: any = await crm({ action: "demo_progress", ...card });
-      if (r?.found || !from || returning) return;
+      const r: any = await crm({ action: "demo_progress", ...card }).catch((e) => {
+        if (e?.message === "unknown action") return null;
+        throw e;
+      });
+      if (!r) {
+        // a CRM from before demo_progress: the same facts as regular notes, when the phone is left and at the sign-in
+        if (!from) return;
+        if (!returning) await ownLead({ phone: card.phone, name: `${card.name || card.business} (${card.business})`, email: card.email, ...leadSource(from) });
+        await crm({ action: "note", via: "web", phone: card.phone, title: `🤖 הבוט של ${card.business}`, text: card.text, important: true });
+        return;
+      }
+      if (r.found || !from || returning) return;
       await make(false);
       await crm({ action: "demo_progress", ...card });
     },
@@ -4143,7 +4153,7 @@ export async function createApp() {
   };
   // A lead in SmartEsek's own CRM, the way its website's forms arrive: a phone that is already there comes back to the
   // first stage as "פנייה חוזרת" (Haim, 2027-01-02 - a note on his old card looked like no lead at all)
-  async function ownLead(lead: { phone: string; name: string; source: string; campaign?: string; ad?: string; audience?: string; adId?: string; fbclid?: string }) {
+  async function ownLead(lead: { phone: string; name: string; email?: string; source: string; campaign?: string; ad?: string; audience?: string; adId?: string; fbclid?: string }) {
     const token = jwt.sign({ typ: "site", portalTenantId: 3 }, process.env.SSO_SHARED_SECRET as string, { expiresIn: "2m" });
     const r = await fetch(`${CRM_URL}/api/leads`, {
       method: "POST",
