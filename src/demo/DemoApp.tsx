@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, Globe, Loader2, Phone, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, Copy, Globe, Link as LinkIcon, Loader2, Phone, ShieldCheck } from "lucide-react";
 import Chat from "../chat/Chat";
 import Learned, { type Lesson } from "../chat/Learned";
 import SignIn from "../my/SignIn";
@@ -89,7 +89,12 @@ function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clien
   return (
     <>
       <h2 className="text-2xl font-black mb-2">אני רוצה את הבוט הזה</h2>
-      <p className="mb-3 text-white/85">הוא נפתח לכם מיד, עם כל מה שלמד. תקבלו דף עם הבוט שאפשר לשלוח ללקוחות, וקוד לשתילה באתר שלכם. וואטסאפ מחברים כשרוצים.</p>
+      <p className="mb-2 text-white/85">הבוט נשאר עם כל מה שלמד. מיד אחרי ההתחברות תוכלו:</p>
+      <ul className="mb-4 space-y-2 font-semibold">
+        <li className="flex items-center gap-3"><Globe size={19} className="shrink-0 text-emerald-300" aria-hidden /> לחבר אותו לאתר שלכם, עם קוד מוכן</li>
+        <li className="flex items-center gap-3"><WhatsAppIcon size={19} className="text-emerald-300" /> לחבר אותו לוואטסאפ של העסק</li>
+        <li className="flex items-center gap-3"><LinkIcon size={19} className="shrink-0 text-emerald-300" aria-hidden /> לשלוח ללקוחות קישור לדף של הבוט</li>
+      </ul>
       <p className="mb-5 font-bold text-emerald-300">החודש הראשון חינם, בלי כרטיס אשראי. קודם מנסים.</p>
       <label htmlFor="phone" className="block mb-2 font-semibold">הטלפון שלכם</label>
       <input id="phone" type="tel" dir="ltr" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="050-123-4567" className="w-full h-12 px-4 mb-4 rounded-xl bg-white text-slate-900 placeholder:text-slate-500 outline-none focus:ring-4 focus:ring-emerald-400/60" />
