@@ -32,6 +32,7 @@ import { runBotTurn, bookedSince, bookingReply, dayHours, workingMinutesBetween,
 import { metaPayload, payloadNumber, incomingMessages, needsNoAnswer, transcribeVoice, readPicture, answerToWhatsApp, sendWhatsApp, keepTyping, type IncomingWa } from "./whatsapp.js";
 import { pagePayload, incomingFacebook, postInfo, messengerName, pageName, pageAccessToken, replyToComment, messengerTyping, answerToMessenger, sendMessenger, tokenApp, connectPage, pageWebhookOf, incomingInstagram, instagramOfPage, tokenScopes, instagramPost, instagramName, replyToInstagramComment, answerToInstagram, instagramWebhookOf, instagramEventKinds, instagramInbox, type IncomingFb } from "./facebook.js";
 import { setBrainOverlay, switchedOnAgentIds, facebookAgentIds, instagramAgentIds, whatsappAgentIds, noteFbArrival, noteIgArrival, claimWaMessage, noteWaArrival, noteBrainFields, getBrain, saveBrain, listLessons, addLesson, updateLesson, listNotes, markNoteDone, listConversations, type BotNote } from "./botStore.js";
+import { registerDemoRoutes, fetchPublic } from "./demo.js";
 import { extractImageCandidates, extractImagesFromScripts, mergeSiteImages, describeSiteImages, websiteImagesTopic, withWebsiteImagesTopic, type SiteImage } from "./siteImages.js";
 
 // Builds the Express app (all /api routes). Used two ways: locally / on a normal server it is
@@ -5571,7 +5572,7 @@ export async function createApp() {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const r = await fetch(targetUrl, {
+      const r = await fetchPublic(targetUrl, {
         signal: controller.signal,
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -5681,6 +5682,18 @@ export async function createApp() {
     const described = await describeSiteImages(aiClient, generateWithFallback, scraped.images, scraped.scrapedText, businessName, timeoutMs);
     return { topic: websiteImagesTopic(described, scraped.url, businessName), count: described.length, found: scraped.images.length };
   };
+
+  // The hosted demo page of a visitor's business (/start, /d/<id>) — demo.ts. Its AI runs on the key of
+  // SmartEsek's own business (portal 3), capped there, and only once DEMO_ENABLED=1 is set: until then
+  // the page says to write to us.
+  registerDemoRoutes(app, {
+    scrape: scrapeWebsite,
+    ai: async () => {
+      if (process.env.DEMO_ENABLED !== "1") return null;
+      const client = await geminiFor("3");
+      return client && ((params: any) => generateWithFallback(client, params));
+    },
+  });
 
   app.post("/api/ai/explore-website", requireAuth, async (req: any, res: any) => {
     const startedAt = Date.now();

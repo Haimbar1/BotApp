@@ -12,6 +12,17 @@ unless asked.
 
 **The Gemini key is never shared between businesses** (Haim, 2026-12-27 — a branch with no key was billed to SmartEsek): `GEMINI_API_KEY` in Vercel is only a fallback for SmartEsek's own business (portal 3); every other business, the optics included, uses its own key from the portal or has no AI. Always read it with `tenantSecret` (`secrets.ts`), never `process.env`. Same rule in the CRM and WhastAppSystem.
 
+## A hosted demo page for every prospect (Haim, 2027-01-02)
+
+Prospects are afraid to connect their WhatsApp, so they try the bot on a page of ours first, with nothing to install:
+smartesek.com/bots → `/start?site=…` → `/d/<id>` (`src/demo/DemoApp.tsx`, loaded instead of App.tsx by `src/main.tsx`;
+server side `demo.ts`, table `botapp_demos`, test `npx tsx --test demo.test.ts`). A demo is not an agent: it isn't in the
+agent list, has no phone number, books and sends nothing. The link can be shared; only the browser that made it can
+teach it more (`editKey`). Its AI runs on the key of SmartEsek's own business (`geminiFor("3")`), **only when
+`DEMO_ENABLED=1` is set in Vercel** (off = the page says to write to us), capped in `DEMO_LIMITS`: 5 demos a visitor
+and 50 in all per day (`DEMO_DAILY_LIMIT`), 40 messages a demo, 30 days. `fetchPublic` = the scraper reads only public
+addresses, redirects included. Not done yet: turning a demo into a real bot, and the portal's Embedded Signup after it.
+
 ## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)
 
 He changed פרדס חנה's number in the portal and its messages kept going to an old bot: `agentForNumber` read the
