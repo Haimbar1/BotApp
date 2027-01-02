@@ -98,6 +98,40 @@ function Claim({ demo, editKey, clientId }: { demo: Demo; editKey: string; clien
   );
 }
 
+/** Ours: we open the bot for this customer and go on to connect it. */
+function ForCustomer({ demo, ready }: { demo: Demo; ready: boolean }) {
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const input = "w-full h-12 px-4 rounded-xl bg-white text-slate-900 outline-none focus:ring-4 focus:ring-emerald-400/60";
+  const open = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const out = await api<{ id: string }>("/api/my-bot/for-customer", { demoId: demo.id, name, phone }, store.get("cyber_session_token"));
+      window.location.href = `/my?bot=${out.id}`;
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <section className={`p-6 rounded-3xl text-white ${DARK}`}>
+      <h2 className="text-2xl font-black mb-2">לפתוח את הבוט הזה ללקוח</h2>
+      <p className="mb-5 text-white/85">רק אתם רואים את זה. הבוט נפתח עם כל מה שלמד, ומשם מחברים לו וואטסאפ ואתר.</p>
+      {!ready ? <p className="font-semibold text-amber-200">עוד לא זמין: העדכון בפורטל עדיין לא עלה.</p> : (
+        <form onSubmit={(e) => { e.preventDefault(); open(); }} className="space-y-4">
+          <label className="block"><span className="block mb-2 font-semibold">שם הלקוח</span><input value={name} onChange={(e) => setName(e.target.value)} className={input} /></label>
+          <label className="block"><span className="block mb-2 font-semibold">הטלפון שלו</span><input type="tel" dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} className={input} /></label>
+          <button disabled={busy} className={`w-full min-h-12 rounded-xl font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${PRIMARY}`}>{busy && <Loader2 size={18} className="animate-spin" aria-hidden />} פתיחת הבוט וחיבור וואטסאפ</button>
+          {error && <p role="alert" className="font-semibold text-red-200">{error}</p>}
+        </form>
+      )}
+    </section>
+  );
+}
+
 const PRICE = "₪400";
 const CALM = [
   "הבוט עונה רק למי שכתב לכם. הוא לא פונה לאף אחד ביוזמתו.",
@@ -111,7 +145,7 @@ function DemoPage({ demo: first }: { demo: Demo }) {
   const [copied, setCopied] = useState(false);
   const [reading, setReading] = useState(!first.learned);
   const [failed, setFailed] = useState(false);
-  const [open, setOpen] = useState<{ open: boolean; googleClientId: string } | null>(null);
+  const [open, setOpen] = useState<{ open: boolean; googleClientId: string; us: boolean } | null>(null);
   const started = useRef(false);
   const editKey = store.get(keyOf(demo.id));
   const link = `${window.location.origin}/d/${demo.id}`;
@@ -136,7 +170,8 @@ function DemoPage({ demo: first }: { demo: Demo }) {
     }
   };
   useEffect(() => {
-    if (editKey) api<{ open: boolean; googleClientId: string }>("/api/my-bot/open").then(setOpen).catch(() => {});
+    const ours = store.get("cyber_session_token");
+    if (editKey || ours) api<{ open: boolean; googleClientId: string; us: boolean }>("/api/my-bot/open", undefined, ours).then(setOpen).catch(() => {});
   }, []);
   useEffect(() => {
     if (!first.learned && !started.current) {
@@ -185,11 +220,12 @@ function DemoPage({ demo: first }: { demo: Demo }) {
             />
           </div>
           <div className="min-w-0 space-y-6">
+            {open?.us && <ForCustomer demo={demo} ready={open.open} />}
             <Learned
               site={demo.site} lesson={demo} reading={reading} failed={failed} retry={learn} allUrl={`${DEMO}/${demo.id}/learned`}
               teach={editKey ? (body) => api(`${DEMO}/${demo.id}/extra`, { ...body, editKey }) : undefined}
             />
-            <section className={`p-6 rounded-3xl text-white ${DARK}`}>
+            {!open?.us && <section className={`p-6 rounded-3xl text-white ${DARK}`}>
               {open?.open && editKey ? <Claim demo={demo} editKey={editKey} clientId={open.googleClientId} /> : <h2 className="text-2xl font-black mb-5">רוצים אותו אצלכם בעסק?</h2>}
               <WhatsAppButton text={`היי, ניסיתי את הבוט של ${demo.businessName} ואשמח להמשיך: ${link}`} />
               <a href={officePhone.href} className="mt-3 min-h-12 px-4 rounded-xl font-bold flex items-center justify-center gap-2 border border-white/30 hover:bg-white/10">
@@ -198,7 +234,7 @@ function DemoPage({ demo: first }: { demo: Demo }) {
               <h3 className="flex items-center gap-2 font-bold mt-7 mb-3"><ShieldCheck size={20} className="text-emerald-400" aria-hidden /> חוששים לחבר את הוואטסאפ?</h3>
               <ul className="space-y-2 text-white/85">{CALM.map((c) => <li key={c}>{c}</li>)}</ul>
               <p className="mt-3 text-white/85">אפשר גם להתחיל רק עם הבוט באתר, ולחבר וואטסאפ אחר כך.</p>
-            </section>
+            </section>}
           </div>
         </div>
       </div>

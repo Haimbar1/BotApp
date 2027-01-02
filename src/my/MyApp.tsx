@@ -12,7 +12,8 @@ interface MyBot extends Lesson {
   id: string; site: string; businessName: string; welcome: string; suggestions: string[]; extra: string; web: boolean; whatsapp: boolean;
   connected: { phone: string; lastAt: string; error: string } | null;
 }
-interface Row { id: string; businessName: string; site: string; ownerName: string; phone: string; email: string; createdAt: string; whatsapp: boolean }
+interface Row { id: string; businessName: string; site: string; ownerName: string; phone: string; createdAt: string; whatsapp: boolean }
+interface DemoRow { id: string; businessName: string; site: string; used: number; createdAt: string }
 interface Box {
   waiting: { id: string; sessionId: string; channel: string; phone: string; name: string; text: string; at: string }[];
   conversations: { id: string; channel: string; phone: string; name: string; at: string; messages: { from: "bot" | "customer" | "person"; text: string; at: string }[]; files: { id: string; name: string }[] }[];
@@ -97,8 +98,7 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
     }
   };
 
-  return (
-    <div className="space-y-6">
+  const site = (
       <Card title="באתר שלכם" icon={<Globe size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />} aside={<Switch on={bot.web} label="הבוט באתר" change={(web) => save({ web })} />}>
         <p className="mb-3 text-slate-700">מדביקים את השורה הזאת באתר, לפני <code dir="ltr">&lt;/body&gt;</code>. אפשר לשלוח אותה למי שמטפל לכם באתר.</p>
         <pre dir="ltr" tabIndex={0} className={`p-4 rounded-xl bg-slate-900 text-slate-50 text-sm whitespace-pre-wrap break-all ${FOCUS}`}>{code}</pre>
@@ -107,6 +107,9 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
           <a href={`/w/${bot.id}`} target="_blank" rel="noopener noreferrer" className={`h-11 px-4 rounded-xl border border-slate-300 font-bold flex items-center gap-2 hover:border-[hsl(230,80%,55%)] ${FOCUS}`}><Code2 size={17} aria-hidden /> איך זה נראה</a>
         </div>
       </Card>
+  );
+  return (
+    <div className="space-y-6">
       <Card title="בוואטסאפ" icon={<WhatsAppIcon size={24} className="text-[#0B7A4B]" />} aside={bot.connected && <Switch on={bot.whatsapp} label="הבוט בוואטסאפ" change={(whatsapp) => save({ whatsapp })} />}>
         {bot.connected ? (
           <>
@@ -130,7 +133,37 @@ function Connect({ bot, setBot, save }: { bot: MyBot; setBot: (b: MyBot) => void
           </>
         )}
       </Card>
+      {asBot && <Handover bot={bot} />}
+      {site}
     </div>
+  );
+}
+
+/** Ours: the customer's way in - their own link (they connect the WhatsApp from it), or later their Google account. */
+function Handover({ bot }: { bot: MyBot }) {
+  const [link, setLink] = useState<{ url: string; phone: string } | null>(null);
+  const [email, setEmail] = useState("");
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    call<{ token: string; phone: string }>("link", {}).then((r) => setLink({ url: `${window.location.origin}/my#s=${r.token}`, phone: r.phone })).catch((e) => setNote(e.message));
+  }, []);
+  const text = `היי, הבוט של ${bot.businessName} מוכן. בקישור הזה אפשר לנסות אותו ולחבר את הוואטסאפ של העסק: ${link?.url}`;
+  return (
+    <Card title="הלקוח מחבר בעצמו" icon={<UserRound size={22} className="text-[hsl(230,80%,50%)]" aria-hidden />}>
+      <p className="mb-4 text-slate-700">החיבור דורש את הטלפון של הלקוח ואת חשבון הפייסבוק שלו. אם הוא לא לידכם, שלחו לו קישור אישי: הוא נכנס ישר לדף של הבוט שלו ולוחץ על "חיבור הוואטסאפ שלי". הקישור תקף שבועיים, ומי שמחזיק בו נכנס לבוט.</p>
+      {link && (
+        <div className="flex flex-wrap gap-3">
+          <a href={`https://wa.me/${link.phone}?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer" className={`min-h-11 px-5 rounded-xl font-bold flex items-center gap-2 ${WA_GREEN} ${FOCUS}`}><WhatsAppIcon size={18} /> שליחה ללקוח בוואטסאפ</a>
+          <CopyButton text={link.url} label="העתקת הקישור" className="border border-slate-300" />
+        </div>
+      )}
+      <form className="mt-6 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); call("email", { email }).then(() => setNote("נשמר. הלקוח נכנס ב-app.smartesek.com/my."), (err) => setNote(err.message)); }}>
+        <label className="flex-1 min-w-52"><span className="block mb-2 font-bold">כניסה קבועה עם Google (לא חובה)</span>
+          <input type="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@gmail.com" className={`w-full h-11 px-3 rounded-xl border border-slate-300 placeholder:text-slate-600 ${FOCUS}`} /></label>
+        <button disabled={!email} className={`h-11 px-5 rounded-xl font-bold cursor-pointer disabled:opacity-40 ${PRIMARY} ${FOCUS}`}>שמירה</button>
+      </form>
+      <p role="status" className="mt-2 font-semibold text-slate-700">{note}</p>
+    </Card>
   );
 }
 
@@ -280,7 +313,7 @@ type Tab = (typeof TABS)[number][0];
 
 function Mine({ bot: first }: { bot: MyBot }) {
   const [bot, setBot] = useState(first);
-  const [tab, setTab] = useState<Tab>(first.learned ? "connect" : "knows");
+  const [tab, setTab] = useState<Tab>(first.learned || asBot ? "connect" : "knows");
   const [box, setBox] = useState<Box | null>(null);
   const reload = () => call<Box>("inbox").then(setBox);
   const save = async (f: object) => setBot((await call<{ bot: MyBot }>("settings", f)).bot);
@@ -320,19 +353,35 @@ function Mine({ bot: first }: { bot: MyBot }) {
   );
 }
 
-const Everyone = ({ rows }: { rows: Row[] }) => (
+const Everyone = ({ rows, demos }: { rows: Row[]; demos: DemoRow[] }) => (
   <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
-    <h1 className="text-3xl font-black mb-6">לקוחות שפתחו בוט לבד ({rows.length})</h1>
-    {!rows.length && <p className="text-lg text-slate-700">עוד אין. מי שילחץ בהדגמה על "אני רוצה את הבוט הזה" יופיע כאן.</p>}
+    <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+      <h1 className="text-3xl font-black">הבוטים של הלקוחות ({rows.length})</h1>
+      <a href="/start" className={`min-h-11 px-5 rounded-xl font-bold flex items-center ${PRIMARY} ${FOCUS}`}>הדגמה ללקוח חדש</a>
+    </div>
+    {!rows.length && <p className="text-lg text-slate-700">עוד אין. פתחו בוט מאחת ההדגמות שלמטה.</p>}
     <ul className="divide-y divide-slate-200 rounded-3xl bg-white border border-slate-200 px-6">
       {rows.map((r) => (
         <li key={r.id} className="py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex-1 min-w-52">
             <a href={`/my?bot=${r.id}`} className={`text-lg font-black underline underline-offset-4 ${FOCUS}`}>{r.businessName}</a>
-            <p className="text-slate-700">{r.ownerName}, <bdi>{r.site}</bdi>, נפתח ב-{when(r.createdAt)}</p>
+            <p className="text-slate-700">{r.ownerName && `${r.ownerName}, `}<bdi>{r.site}</bdi>, נפתח ב-{when(r.createdAt)}</p>
             <p className="text-slate-700">{r.whatsapp ? "וואטסאפ מחובר" : "וואטסאפ עוד לא מחובר"}</p>
           </div>
           <Reply channel="web" phone={r.phone} />
+        </li>
+      ))}
+    </ul>
+    <h2 className="text-2xl font-black mt-12 mb-2">הדגמות מהחודש האחרון ({demos.length})</h2>
+    <p className="mb-4 text-slate-700">נכנסים להדגמה, מנסים, ואם היא טובה פותחים ממנה בוט ללקוח.</p>
+    <ul className="divide-y divide-slate-200 rounded-3xl bg-white border border-slate-200 px-6">
+      {demos.map((d) => (
+        <li key={d.id} className="py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex-1 min-w-52">
+            <p className="text-lg font-bold">{d.businessName}</p>
+            <p className="text-slate-700"><bdi>{d.site}</bdi>, {when(d.createdAt)}, {d.used ? `${d.used} הודעות` : "עוד לא דיברו איתו"}</p>
+          </div>
+          <a href={`/d/${d.id}`} className={`min-h-11 px-4 rounded-xl border border-slate-300 font-bold flex items-center hover:border-[hsl(230,80%,55%)] ${FOCUS}`}>להדגמה ולפתיחת בוט</a>
         </li>
       ))}
     </ul>
@@ -341,12 +390,18 @@ const Everyone = ({ rows }: { rows: Row[] }) => (
 
 export default function MyApp() {
   const [bot, setBot] = useState<MyBot | null>(null);
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useState<{ bots: Row[]; demos: DemoRow[] } | null>(null);
   const [clientId, setClientId] = useState("");
   const [error, setError] = useState("");
 
   const load = async () => {
     const back = new URLSearchParams(window.location.search).get("wa_status") === "connected";
+    // the customer's own link from us: it signs them in, and leaves the address
+    const own = window.location.hash.match(/^#s=([\w.-]+)$/)?.[1];
+    if (own) {
+      store.set(MY_SESSION, own);
+      window.history.replaceState({}, "", "/my");
+    }
     if (back) window.history.replaceState({}, "", `/my${suffix}`);
     if (token()) {
       try {
@@ -355,8 +410,8 @@ export default function MyApp() {
         if (e.status !== 401) return setError(e.message);
         store.set(MY_SESSION, "");
       }
-      const all = await api<{ bots: Row[] }>("/api/my-bot/all", undefined, store.get("cyber_session_token")).catch(() => null);
-      if (all) return setRows(all.bots);
+      const all = await api<{ bots: Row[]; demos: DemoRow[] }>("/api/my-bot/all", undefined, store.get("cyber_session_token")).catch(() => null);
+      if (all) return setRows(all);
     }
     setClientId((await api<{ googleClientId: string }>("/api/my-bot/open")).googleClientId);
   };
@@ -377,7 +432,7 @@ export default function MyApp() {
         </div>
       </header>
       <main className="flex-1 bg-[hsl(225,25%,97%)] text-slate-900">
-        {bot ? <Mine bot={bot} /> : rows ? <Everyone rows={rows} /> : (
+        {bot ? <Mine bot={bot} /> : rows ? <Everyone rows={rows.bots} demos={rows.demos} /> : (
           <div className="max-w-md mx-auto px-4 py-16">
             {error ? <p role="alert" className="text-xl font-black">{error}</p> : !clientId ? <Loader2 size={36} className="mx-auto animate-spin" aria-label="טוען" /> : (
               <>

@@ -48,6 +48,9 @@ conversations, and who waits for a person. Haim's decisions: no approval from us
   every answer. A message typed on the phone (`message_echoes`, when Meta sends them) keeps the bot quiet there for an hour.
 - We get a lead + note in SmartEsek's CRM and a staff alert for each new one (`onNew`), and see them all at `/my` (super admin; `?bot=<id>` opens one).
 - Limits in `MY_LIMITS`: 30 new bots a day, 300 messages a day each (`MY_BOT_DAILY_LIMIT`). The owner gets no push when someone waits - only `/my`.
+- **We open one for a customer** (Haim, the same day): signed in as super admin, a demo page shows "לפתוח את הבוט הזה ללקוח" (`/for-customer`, no
+  sign-in of the customer; the portal gets `ref` instead of an e-mail) → `/my?bot=<id>`: connect their WhatsApp there, or send them a
+  personal link (`/my#s=…`, 14 days) to do it themselves. `/my` lists the customers and the demos of the last month.
 - The button shows only when the portal answers that endpoint (`/api/my-bot/open`).
 
 ## The portal decides which business answers a WhatsApp number (Haim, 2026-12-24)

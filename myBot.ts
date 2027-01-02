@@ -8,7 +8,7 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { storagePool } from "./storage.js";
-import { knowledgeView, learnedView, readDemo, teachPart } from "./demo.js";
+import { knowledgeView, learnedView, readDemo, recentDemos, teachPart, type Demo } from "./demo.js";
 import { answer, learnDeep, short, storable, transcribe, type ChatFile, type Generate, type Knowledge, type ReadPages, type Said } from "./botBrain.js";
 import { listFiles, readFile, saveWhole } from "./chatFiles.js";
 import { registerChatRoutes, safely } from "./chatRoutes.js";
@@ -104,6 +104,15 @@ async function patch(botId: string, fields: Partial<Data>) {
   const pool = await db();
   if (pool) await pool.query("UPDATE botapp_selfserve SET data = data || $2::jsonb WHERE bot_id = $1", [botId, storable(fields)]);
   else Object.assign(memory.get(botId)!.data, fields);
+}
+/** Whose Google account opens the bot; false = that account has another bot. */
+async function setEmail(b: MyBot, email: string): Promise<boolean> {
+  const other = await find("email", email);
+  if (other) return other.botId === b.botId;
+  const pool = await db();
+  if (pool) await pool.query("UPDATE botapp_selfserve SET email = $2 WHERE bot_id = $1", [b.botId, email]);
+  else memory.get(b.botId)!.email = email;
+  return true;
 }
 async function setNumber(b: MyBot, number: string) {
   if (b.number === number) return;
@@ -332,13 +341,49 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     };
   }
 
-  app.get("/api/my-bot/open", route(async (_req, res) => res.json({ open: await claimOpen(), googleClientId: deps.googleClientId() })));
+  const isUs = (req: any) => {
+    const s = deps.session(req);
+    return !!s && deps.isSuper(s);
+  };
+  const enterToken = (b: MyBot, days: number) => jwt.sign({ botId: b.botId }, sessionKey(), { expiresIn: `${days}d` });
+
+  /** A demo → a business in the portal and its bot. `who.email` is "ref:<demo>" when we open it and the customer hasn't signed in yet. */
+  async function openFrom(demo: Demo, who: { email: string; name: string; phone: string }): Promise<{ bot: MyBot; isNew: boolean }> {
+    const claims = who.email.startsWith("ref:") ? { ref: demo.id } : { email: who.email, name: who.name };
+    const opened = await portal("bot-customer", { typ: "bot-customer", ...claims, businessName: demo.businessName, phone: who.phone });
+    if (!opened.data?.tenantId) throw new Error(`the portal didn't open a business: ${opened.status} ${opened.data?.error || ""}`);
+    const { id: demoId, editKey: _key, used: _used, expiresAt: _end, ...knowledge } = demo;
+    const bot: MyBot = {
+      botId: newId(), tenantId: String(opened.data.tenantId), email: who.email, phone: who.phone, number: "", createdAt: new Date().toISOString(),
+      data: { ...knowledge, demoId, ownerName: who.name, web: true, whatsapp: true },
+    };
+    // pressed twice: the first one made it
+    if (!(await insert(bot))) return { bot: (await find("email", who.email))!, isNew: false };
+    console.log(`[MY-BOT] ${bot.botId} opened for business ${bot.tenantId}`);
+    return { bot, isNew: true };
+  }
+
+  app.get("/api/my-bot/open", route(async (req, res) => res.json({ open: await claimOpen(), googleClientId: deps.googleClientId(), us: isUs(req) })));
+
+  // We open the bot for a customer, from a demo we are happy with (Haim, 2027-01-02) - no sign-in of theirs is needed
+  app.post("/api/my-bot/for-customer", route(async (req, res) => {
+    if (!isUs(req)) return res.status(403).json({ error: "אין הרשאה." });
+    const demo = await readDemo(String(req.body?.demoId || ""));
+    if (!demo) return res.status(404).json({ error: "ההדגמה לא נמצאה או שפג תוקפה." });
+    const typed = short(req.body?.phone, 30);
+    const phone = normalizeIsraeliPhone(typed);
+    if (typed && !phone) return res.status(400).json({ error: "מספר הטלפון לא תקין." });
+    const email = `ref:${demo.id}`;
+    const had = (await all()).find((b) => b.data.demoId === demo.id);
+    const bot = had || (await openFrom(demo, { email, name: short(req.body?.name, 60), phone })).bot;
+    res.json({ id: bot.botId, existing: !!had });
+  }));
 
   // Signs in, and the first time opens the bot from the demo
   app.post("/api/my-bot", route(async (req, res) => {
     const who = await (deps.google || ((c: string) => googleAccount(c, deps.googleClientId())))(String(req.body?.credential || ""));
     if (!who) return res.status(401).json({ error: "הכניסה עם Google לא הושלמה. נסו שוב." });
-    const enter = (b: MyBot, existing: boolean) => res.json({ token: jwt.sign({ botId: b.botId }, sessionKey(), { expiresIn: "30d" }), existing });
+    const enter = (b: MyBot, existing: boolean) => res.json({ token: enterToken(b, 30), existing });
     const had = await find("email", who.email);
     if (had) return enter(had, true);
 
@@ -351,16 +396,8 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
       console.error("[MY-BOT] today's new bots are over the limit");
       return res.status(429).json({ error: "נפתחו היום הרבה בוטים. כתבו לנו בוואטסאפ ונפתח לכם." });
     }
-    const opened = await portal("bot-customer", { typ: "bot-customer", email: who.email, name: who.name, businessName: demo.businessName, phone });
-    if (!opened.data?.tenantId) throw new Error(`the portal didn't open a business: ${opened.status} ${opened.data?.error || ""}`);
-    const { id: demoId, editKey: _key, used: _used, expiresAt: _end, ...knowledge } = demo;
-    const b: MyBot = {
-      botId: newId(), tenantId: String(opened.data.tenantId), email: who.email, phone, number: "", createdAt: new Date().toISOString(),
-      data: { ...knowledge, demoId, ownerName: who.name, web: true, whatsapp: true },
-    };
-    // the same person pressed twice: the first one made it
-    if (!(await insert(b))) return enter((await find("email", who.email))!, true);
-    console.log(`[MY-BOT] ${b.botId} opened for business ${b.tenantId}`);
+    const { bot: b, isNew } = await openFrom(demo, { ...who, phone });
+    if (!isNew) return enter(b, true);
     await deps.onNew(b).catch((e) => console.error("[MY-BOT] telling us about a new customer failed:", e?.message));
     return enter(b, false);
   }));
@@ -378,6 +415,19 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
     if (Array.isArray(body.suggestions)) f.suggestions = [...new Set<string>(body.suggestions.map((s: unknown) => short(s, 90)).filter(Boolean))].slice(0, 8);
     await patch(b.botId, f);
     res.json({ bot: await view((await find("botId", b.botId))!) });
+  }));
+
+  // Ours only: a link that lets the customer into this bot's page (to connect their WhatsApp), and their Google account
+  app.post("/api/my-bot/link", mine(async (b, req, res) => {
+    if (!isUs(req)) return res.status(403).json({ error: "אין הרשאה." });
+    res.json({ token: enterToken(b, 14), phone: b.phone });
+  }));
+  app.post("/api/my-bot/email", mine(async (b, req, res) => {
+    if (!isUs(req)) return res.status(403).json({ error: "אין הרשאה." });
+    const email = short(req.body?.email, 200).toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: "כתובת המייל לא תקינה." });
+    if (!(await setEmail(b, email))) return res.status(409).json({ error: "לחשבון הזה כבר יש בוט אחר." });
+    res.json({ ok: true });
   }));
 
   app.post("/api/my-bot/extra", mine(async (b, req, res) => {
@@ -443,9 +493,10 @@ export function registerMyBotRoutes(app: any, deps: MyBotDeps) {
 
   // Ours only: everyone who opened a bot
   app.get("/api/my-bot/all", route(async (req, res) => {
-    const s = deps.session(req);
-    if (!s || !deps.isSuper(s)) return res.status(403).json({ error: "אין הרשאה." });
-    res.json({ bots: (await all()).map((b) => ({ id: b.botId, tenantId: b.tenantId, businessName: b.data.businessName, site: b.data.site, ownerName: b.data.ownerName, phone: b.phone, email: b.email, createdAt: b.createdAt, whatsapp: !!b.number })) });
+    if (!isUs(req)) return res.status(403).json({ error: "אין הרשאה." });
+    const bots = await all();
+    const taken = new Set(bots.map((b) => b.data.demoId));
+    res.json({ demos: (await recentDemos()).filter((d) => !taken.has(d.id)), bots: bots.map((b) => ({ id: b.botId, tenantId: b.tenantId, businessName: b.data.businessName, site: b.data.site, ownerName: b.data.ownerName, phone: b.phone, createdAt: b.createdAt, whatsapp: !!b.number })) });
   }));
 
   // ---- The chat on the customer's own site (/w/<id>), and the owner's test chat (sessions that start with "t-") ----

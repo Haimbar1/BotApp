@@ -102,6 +102,15 @@ export async function readDemo(id: string): Promise<Demo | null> {
   return d && { topics: [], missing: [], url: `https://${d.site}`, ...d, pages: d.pages || [{ url: d.site, title: d.businessName, text: d.knowledge || "" }] };
 }
 
+/** The latest demos, for us: who tried, and how much they talked to it. */
+export async function recentDemos() {
+  const pool = await db();
+  const rows: any[] = pool
+    ? (await pool.query("SELECT id, data->>'site' AS site, data->>'businessName' AS name, used, created_at AS at FROM botapp_demos WHERE data ? 'id' AND expires_at > now() ORDER BY created_at DESC LIMIT 100")).rows
+    : [...memory].filter(([, m]) => m.demo).reverse().map(([id, m]) => ({ id, site: m.demo!.site, name: m.demo!.businessName, used: m.demo!.used, at: m.at }));
+  return rows.map((r) => ({ id: r.id, site: r.site, businessName: r.name, used: r.used, createdAt: new Date(r.at).toISOString() }));
+}
+
 /** Counts one message; null when the demo has used all of its messages. */
 async function countMessage(id: string): Promise<number | null> {
   const pool = await db();

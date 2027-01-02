@@ -17,6 +17,7 @@ const { initStorage } = await import("./storage.js");
 const run = Date.now();
 const DANA = `dana${run}@example.com`;
 const TENANT = run % 1_000_000_000;
+let portalTenant = TENANT;
 const NUMBER = `9${run}`;
 let asked: any[] = [];
 const ai = { reply: "זר גדול עולה 180 ₪.", handoff: false, request: "", name: "", phone: "", fail: false };
@@ -40,7 +41,7 @@ globalThis.fetch = (async (url: any, init: any) => {
     if (!token) return json({ error: "invalid-token" }, 401);
     const c: any = jwt.verify(token, "test-shared-secret");
     opened.push(c);
-    return json(c.typ === "bot-customer" ? { tenantId: TENANT, created: true } : { url: "https://portal.smartesek.com/connect/whatsapp?state=x" });
+    return json(c.typ === "bot-customer" ? { tenantId: portalTenant, created: true } : { url: "https://portal.smartesek.com/connect/whatsapp?state=x" });
   }
   if (u === "http://graph.test/media1") return json({ url: "http://graph.test/bytes", mime_type: "application/pdf" });
   if (u === "http://graph.test/bytes") return new Response("%PDF-1.7 plan");
@@ -110,6 +111,29 @@ test("only the demo's maker opens a bot, with a real account and phone - once", 
   assert.equal(opened.length, 1);
   token = again.body.token;
   assert.throws(() => jwt.verify(token, "test-shared-secret")); // it opens nothing in the other systems
+});
+
+test("we open a bot for a customer from a demo, and send them a link into it", async () => {
+  const d = (await call("/api/public/demo", { site: "http://93.184.216.34" })).body.demo;
+  const ask = { demoId: d.id, name: "רון", phone: "0542223333" };
+  assert.equal((await call("/api/my-bot/for-customer", ask)).status, 403);
+  assert.equal((await call("/api/my-bot/for-customer", ask, token)).status, 403);
+  assert.ok((await call("/api/my-bot/all", undefined, "ours")).body.demos.some((x: any) => x.id === d.id));
+  portalTenant = TENANT + 1;
+  const { id } = (await call("/api/my-bot/for-customer", ask, "ours")).body;
+  portalTenant = TENANT;
+  assert.deepEqual([opened.at(-1).ref, opened.at(-1).email], [d.id, undefined]);
+  assert.deepEqual((await call("/api/my-bot/for-customer", ask, "ours")).body, { id, existing: true });
+  const link = (await call(`/api/my-bot/link?bot=${id}`, {}, "ours")).body;
+  assert.equal(link.phone, "972542223333");
+  assert.equal((await call("/api/my-bot/me", undefined, link.token)).body.bot.id, id);
+  assert.equal((await call("/api/my-bot/link", {}, link.token)).status, 403); // the customer can't make links or change the account
+  assert.equal((await call("/api/my-bot/email", { email: "x@y.co" }, link.token)).status, 403);
+  assert.equal((await call(`/api/my-bot/email?bot=${id}`, { email: DANA }, "ours")).status, 409);
+  const ron = `ron${run}@example.com`;
+  assert.equal((await call(`/api/my-bot/email?bot=${id}`, { email: ron }, "ours")).status, 200);
+  assert.equal((await call("/api/my-bot", { credential: ron })).body.existing, true);
+  opened.length = 1;
 });
 
 test("its page: the owner, whoever has the business in the portal, and us - nobody else", async () => {
